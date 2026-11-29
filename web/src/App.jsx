@@ -7,6 +7,7 @@ import LibraryView from './views/LibraryView.jsx';
 import TitleView from './views/TitleView.jsx';
 import InstallsView from './views/InstallsView.jsx';
 import ConsolesView from './views/ConsolesView.jsx';
+import TrophiesView from './views/TrophiesView.jsx';
 import SettingsView from './views/SettingsView.jsx';
 
 function Screen() {
@@ -17,6 +18,10 @@ function Screen() {
     return <TitleView id={id} key={id} />;
   }
   if (path.startsWith('/installs')) return <InstallsView />;
+  if (path.startsWith('/trophies')) {
+    const setId = path.slice('/trophies/'.length) || '';
+    return <TrophiesView setId={setId} key={setId} />;
+  }
   if (path.startsWith('/consoles')) return <ConsolesView />;
   if (path.startsWith('/settings')) return <SettingsView />;
   return <LibraryView />;

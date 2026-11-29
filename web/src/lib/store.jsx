@@ -20,6 +20,7 @@ export function AppProvider({ children }) {
   const [library, setLibrary] = useState(EMPTY_LIBRARY);
   const [consoles, setConsoles] = useState([]);
   const [installs, setInstalls] = useState([]);
+  const [trophies, setTrophies] = useState({ revision: 0, sets: {}, consoles: {} });
   const [eligibility, setEligibility] = useState(null);
   const [targetId, setTargetIdState] = useState(() => localStorage.getItem(TARGET_KEY) || '');
   const [toasts, setToasts] = useState([]);
@@ -55,6 +56,7 @@ export function AppProvider({ children }) {
     setConsoles(consoleData);
     setInstalls(installData.jobs);
     await loadLibrary();
+    setTrophies(await api.trophies());
   }, [loadLibrary]);
 
   // ---- eligibility of the target console ----------------------------------------
@@ -126,6 +128,13 @@ export function AppProvider({ children }) {
       });
       source.addEventListener('consoles', (event) => setConsoles(JSON.parse(event.data)));
       source.addEventListener('installs', (event) => applyInstalls(JSON.parse(event.data)));
+      source.addEventListener('trophies', () => { api.trophies().then(setTrophies).catch(() => {}); });
+      source.addEventListener('trophy-sync', (event) => {
+        const status = JSON.parse(event.data);
+        setTrophies((current) => (current.consoles[status.consoleId]
+          ? { ...current, consoles: { ...current.consoles, [status.consoleId]: { ...current.consoles[status.consoleId], ...status } } }
+          : current));
+      });
       source.addEventListener('progress', (event) => {
         const patches = new Map(JSON.parse(event.data).map((patch) => [patch.id, patch]));
         setInstalls((list) => list.map((job) => (patches.has(job.id) ? { ...job, ...patches.get(job.id) } : job)));
@@ -188,6 +197,11 @@ export function AppProvider({ children }) {
       setConsoles((list) => list.filter((entry) => entry.id !== id));
       return true;
     }),
+    syncTrophies: (id) => guard(async () => {
+      const status = await api.syncTrophies(id);
+      setTrophies((current) => ({ ...current, consoles: { ...current.consoles, [id]: { users: [], titles: {}, progress: {}, ...current.consoles[id], ...status } } }));
+      return status;
+    }, 'Trophy sync'),
     refreshConsole: (id) => guard(async () => {
       const updated = await api.refreshConsole(id);
       setConsoles((list) => list.map((entry) => (entry.id === id ? updated : entry)));
@@ -221,12 +235,12 @@ export function AppProvider({ children }) {
   const pendingInstalls = useMemo(() => installs.filter((job) => PENDING_STATES.has(job.state)), [installs]);
 
   const value = useMemo(() => ({
-    ready, connected, meta, settings, library, consoles, installs, pendingInstalls,
+    ready, connected, meta, settings, library, consoles, installs, pendingInstalls, trophies,
     target, setTargetId,
     eligibility: target && eligibility?.consoleId === target.id ? eligibility : null,
     toasts, toast,
     ...actions,
-  }), [ready, connected, meta, settings, library, consoles, installs, pendingInstalls, target, setTargetId, eligibility, toasts, toast, actions]);
+  }), [ready, connected, meta, settings, library, consoles, installs, pendingInstalls, trophies, target, setTargetId, eligibility, toasts, toast, actions]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

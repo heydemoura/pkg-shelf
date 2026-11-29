@@ -308,6 +308,17 @@ test('the catalogue follows the folder: new, removed and unreadable files', asyn
   assert.equal((await stack.api('PUT', '/api/settings', { libraryPaths: ['relative/path'] })).status, 400);
   assert.equal((await stack.api('PUT', '/api/settings', { libraryPaths: [path.join(stack.dir, 'missing')] })).status, 400);
   assert.equal((await stack.api('PUT', '/api/settings', { scanIntervalMinutes: 7 })).status, 400);
+
+  // Automatic trophy sync: on by default, listed intervals only, and changing
+  // it starts no library scan.
+  assert.equal((await stack.get('/api/settings')).trophySyncMinutes, 15);
+  assert.deepEqual((await stack.get('/api/meta')).trophySyncIntervals, [0, 5, 15, 30, 60]);
+  assert.equal((await stack.api('PUT', '/api/settings', { trophySyncMinutes: 7 })).status, 400);
+  const lastScan = (await stack.get('/api/library')).scan.finishedAt;
+  const saved = await stack.api('PUT', '/api/settings', { trophySyncMinutes: 0 });
+  assert.deepEqual([saved.status, saved.body.trophySyncMinutes], [200, 0]);
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal((await stack.get('/api/library')).scan.finishedAt, lastScan);
 });
 
 test('the API refuses bad input and requests from other origins', async (t) => {

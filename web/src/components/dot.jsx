@@ -67,6 +67,15 @@ export function DotMeter({ value, rows = 1, pitch = 8, color = '#0095ff', active
 
 // ---- bitmap glyphs -----------------------------------------------------------
 export const GLYPHS = {
+  trophies: [
+    'X.XXX.X',
+    'XXXXXXX',
+    'X.XXX.X',
+    '.XXXXX.',
+    '...X...',
+    '..XXX..',
+    '.XXXXX.',
+  ],
   logo: [
     '.........',
     'XX....XX.',

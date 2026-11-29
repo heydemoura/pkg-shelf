@@ -9,6 +9,8 @@ import { formatBytes, formatDate, formatVersion, plural, sdkHex, isOutdated, too
 import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
 import { Banner, Button, Chip, Cover, EmptyState, Icon, PlatformBadge } from '../components/ui.jsx';
 import { consoleTone } from '../components/layout.jsx';
+import { TitleTrophies } from '../components/trophies.jsx';
+import { setIdForTitle } from '../lib/trophies.js';
 
 const CATEGORY_HINT = { gd: 'game', gp: 'patch', ac: 'additional content', al: 'additional license', bd: 'disc game', gc: 'game content', wt: 'web app', gda: 'system app', gdc: 'non-game app' };
 const CONTAINER_LABEL = { CNT: 'CNT (PS4 layout)', FIH: 'FIH (PS5 layout)', LIH: 'LIH (PS5 patch layout)', MPKG: 'PS5MPKG1 (multi-part)' };
@@ -186,7 +188,7 @@ function FilesTable({ items }) {
 }
 
 export default function TitleView({ id }) {
-  const { ready, meta, library, eligibility, target, consoles } = useApp();
+  const { ready, meta, library, eligibility, target, consoles, trophies } = useApp();
   const { back } = useRouter();
   const actions = useInstallActions();
   const group = useMemo(
@@ -351,6 +353,8 @@ export default function TitleView({ id }) {
           </div>
         </section>
       )}
+
+      <TitleTrophies setId={setIdForTitle(trophies, group.title_id, target?.id)} />
 
       <section className="space-y-3">
         <SectionHeading tone="zinc">Metadata</SectionHeading>

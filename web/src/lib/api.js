@@ -32,6 +32,9 @@ export const api = {
   eligibility: (id) => request('GET', `/api/consoles/${id}/eligibility`),
   refreshEligibility: (id) => request('POST', `/api/consoles/${id}/eligibility/refresh`, {}),
   installs: () => request('GET', '/api/installs'),
+  trophies: () => request('GET', '/api/trophies'),
+  // { auto: true }: only if one is due (automatic sync on, data over two minutes old).
+  syncTrophies: (consoleId, options = {}) => request('POST', `/api/consoles/${consoleId}/trophies/sync`, options),
   install: (consoleId, packageIds) => request('POST', '/api/installs', { consoleId, packageIds }),
   cancelInstall: (id) => request('POST', `/api/installs/${id}/cancel`, {}),
   retryInstall: (id) => request('POST', `/api/installs/${id}/retry`, {}),
@@ -40,3 +43,4 @@ export const api = {
 };
 
 export const iconUrl = (hash) => (hash ? `/api/icons/${hash}.png` : null);
+export const trophyIconUrl = (hash) => (hash ? `/api/trophy-icons/${hash}.png` : null);

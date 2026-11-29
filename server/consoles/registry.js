@@ -36,7 +36,10 @@ function validate(input, existing, selfId) {
   const name = String(input.name ?? '').trim().slice(0, 48) || `PS5 (${hostname})`;
   const clash = existing.find((entry) => entry.id !== selfId && entry.host.toLowerCase() === hostname.toLowerCase() && entry.port === port);
   if (clash) throw new HttpError(409, `${clash.name} already uses ${hostname}:${port}`);
-  return { name, host: hostname, port };
+  // The console's FTP server (ftpsrv) is used to read trophy data.
+  const ftpPort = input.ftpPort === undefined || input.ftpPort === '' || input.ftpPort === null ? 2121 : Number(input.ftpPort);
+  if (!Number.isInteger(ftpPort) || ftpPort < 1 || ftpPort > 65535) throw new HttpError(400, 'FTP port must be between 1 and 65535');
+  return { name, host: hostname, port, ftpPort };
 }
 
 function summarizeQueue(queue) {
@@ -128,7 +131,7 @@ export class ConsoleRegistry extends EventEmitter {
 
   update(id, input) {
     const entry = this.#entry(id);
-    const fields = validate({ name: entry.name, host: entry.host, port: entry.port, ...input }, this.#store.data.consoles, id);
+    const fields = validate({ name: entry.name, host: entry.host, port: entry.port, ftpPort: entry.ftpPort, ...input }, this.#store.data.consoles, id);
     const moved = fields.host !== entry.host || fields.port !== entry.port;
     Object.assign(entry, fields);
     this.#store.touch();
