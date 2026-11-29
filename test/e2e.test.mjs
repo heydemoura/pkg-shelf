@@ -46,7 +46,8 @@ async function startStack(t, { mock = {}, packages = PACKAGES, registerConsole =
   const stack = { dir, library, built, console: console_, config, app: null, base: '', consoleId: '' };
 
   stack.boot = async () => {
-    stack.app = await createApp(config);
+    // Uninstalls are confirmed by polling the console; quickly in tests.
+    stack.app = await createApp(config, { uninstall: { pollMs: 40, waitMs: 4000 } });
     const address = await stack.app.listen();
     stack.base = `http://127.0.0.1:${address.port}`;
   };
@@ -71,7 +72,7 @@ async function startStack(t, { mock = {}, packages = PACKAGES, registerConsole =
     return jobs.length >= count && jobs.every((job) => FINISHED.has(job.state)) ? jobs : null;
   }, timeoutMs);
   stack.register = async () => {
-    const created = await stack.api('POST', '/api/consoles', { name: 'Mock PS5', host: console_.host, port: console_.port });
+    const created = await stack.api('POST', '/api/consoles', { name: 'Mock PS5', host: console_.host, port: console_.port, loaderPort: console_.loaderPort });
     assert.equal(created.status, 200);
     stack.consoleId = created.body.id;
     await until('console online', async () => (await stack.get('/api/consoles'))[0].status.online);
@@ -319,6 +320,92 @@ test('the catalogue follows the folder: new, removed and unreadable files', asyn
   assert.deepEqual([saved.status, saved.body.trophySyncMinutes], [200, 0]);
   await new Promise((done) => setTimeout(done, 300));
   assert.equal((await stack.get('/api/library')).scan.finishedAt, lastScan);
+});
+
+// ---- uninstalling ------------------------------------------------------------
+async function uninstalled(stack, titleId) {
+  return until('the uninstall to finish', async () => {
+    const job = (await stack.get('/api/uninstalls')).find((entry) => entry.title_id === titleId);
+    return job && job.state !== 'running' ? job : null;
+  });
+}
+
+test('uninstalling a game removes it with its update and DLC, then the badges update', async (t) => {
+  const stack = await startStack(t);
+  stack.console.state.installed.PPSA90001 = '01.020.000';
+  stack.console.state.installedDlc.push(stack.built.dlc.contentId);
+  await stack.api('POST', `/api/consoles/${stack.consoleId}/eligibility/refresh`, {});
+  let items = await stack.eligibility(4);
+  const base = stack.pkg(stack.data, 'base');
+  await until('the base to show as installed', async () => {
+    items = (await stack.get(`/api/consoles/${stack.consoleId}/eligibility`)).items;
+    return items[base.id]?.is_installed;
+  });
+
+  const started = await stack.api('POST', `/api/consoles/${stack.consoleId}/uninstall`, { titleId: 'PPSA90001' });
+  assert.equal(started.status, 200);
+  assert.deepEqual([started.body.state, started.body.title_name, started.body.console_name], ['running', 'Test Drive', 'Mock PS5']);
+  const job = await uninstalled(stack, 'PPSA90001');
+  assert.equal(job.state, 'completed', job.error);
+  assert.deepEqual(job.codes, { app: 0, patch: 0, addcont: 0x80a30003 });
+  assert.deepEqual(stack.console.payloads.map((entry) => entry.title), ['PPSA90001']);
+  assert.equal(stack.console.state.installed.PPSA90001, undefined);
+  assert.deepEqual(stack.console.state.installedDlc, []);
+  await until('the badges to update', async () => {
+    const data = await stack.get(`/api/consoles/${stack.consoleId}/eligibility`);
+    return !data.refreshing && data.items[base.id]?.is_installed === false ? data : null;
+  });
+});
+
+test('uninstalling refuses what it cannot do safely and reports what the console says', async (t) => {
+  const stack = await startStack(t, { mock: { uninstallMs: 400 } });
+  const uninstall = (titleId) => stack.api('POST', `/api/consoles/${stack.consoleId}/uninstall`, { titleId });
+  stack.console.state.installed.PPSA90001 = '01.000.000';
+  stack.console.state.installed.CUSA90002 = '01.03';
+
+  assert.equal((await uninstall('nope')).status, 400);
+  assert.match((await uninstall('PPSA12345')).body.error, /base package on the shelf/);
+  assert.equal((await stack.api('POST', '/api/consoles/missing/uninstall', { titleId: 'PPSA90001' })).status, 404);
+
+  // The console refuses: the game stays.
+  stack.console.setUninstall({ code: 0x80a30005 });
+  await uninstall('PPSA90001');
+  let job = await uninstalled(stack, 'PPSA90001');
+  assert.deepEqual([job.state, job.error], ['failed', 'The console refused to uninstall the game (0x80A30005)']);
+  assert.equal(stack.console.state.installed.PPSA90001, '01.000.000', 'still installed');
+
+  // Accepted, but the game never goes away: reported once the wait runs out.
+  stack.console.setUninstall({ code: 0, removes: false });
+  await uninstall('PPSA90001');
+  await until('a second attempt', async () => (await stack.get('/api/uninstalls')).length === 2);
+  job = (await until('the second attempt to finish', async () => {
+    const [latest] = await stack.get('/api/uninstalls');
+    return latest.state !== 'running' ? latest : null;
+  }));
+  assert.equal(job.state, 'failed');
+  assert.match(job.error, /still shows as installed/);
+
+  // Installs queued meanwhile wait for the uninstall; a running uninstall blocks a second one.
+  stack.console.setUninstall({ code: 0, removes: true });
+  const ps4 = stack.pkg(stack.data, 'ps4');
+  assert.equal((await uninstall('CUSA90002')).status, 200);
+  assert.equal((await uninstall('PPSA90001')).status, 409);
+  const queued = await stack.api('POST', '/api/installs', { consoleId: stack.consoleId, packageIds: [ps4.id] });
+  assert.equal(queued.body.jobs.length, 1);
+  assert.equal((await stack.jobs())[0].state, 'queued');
+  job = await uninstalled(stack, 'CUSA90002');
+  assert.equal(job.state, 'completed', job.error);
+  const [install] = await stack.settled(1);
+  assert.equal(install.state, 'completed', install.error);
+  assert.ok(install.started_at >= job.finished_at, 'the install started after the uninstall');
+
+  // And an install in progress blocks uninstalling (the update; the base is already installed).
+  stack.console.pauseAt(50);
+  const update = stack.pkg(stack.data, 'update');
+  await stack.api('POST', '/api/installs', { consoleId: stack.consoleId, packageIds: [update.id] });
+  await until('the install to run', async () => (await stack.jobs()).some((entry) => entry.package_id === update.id && entry.state === 'installing'));
+  assert.match((await uninstall('PPSA90001')).body.error, /installs queued or running/);
+  stack.console.resume();
 });
 
 test('the API refuses bad input and requests from other origins', async (t) => {

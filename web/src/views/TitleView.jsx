@@ -1,13 +1,13 @@
 // One title: cover, metadata read from the package, and every package the library
 // holds for it (base, updates, DLC) with install actions for the target console.
 // Structure follows PKG Manager's title detail view.
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link, useRouter } from '../lib/router.jsx';
 import { canQueue, disabledLabel, groupTitles, isQueued, PENDING_STATES } from '../lib/titles.js';
 import { formatBytes, formatDate, formatVersion, plural, sdkHex, isOutdated, tooOldText } from '../lib/format.js';
 import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
-import { Banner, Button, Chip, Cover, EmptyState, Icon, PlatformBadge } from '../components/ui.jsx';
+import { Banner, Button, Chip, Cover, EmptyState, Icon, Modal, PlatformBadge } from '../components/ui.jsx';
 import { consoleTone } from '../components/layout.jsx';
 import { TitleTrophies } from '../components/trophies.jsx';
 import { setIdForTitle } from '../lib/trophies.js';
@@ -102,6 +102,54 @@ function DlcCard({ pkg, actions }) {
       <Button tone="emerald" size="sm" disabled={state.disabled} onClick={() => actions.run([pkg])} className="mt-3 w-full font-bold !py-2 !text-xs sm:!text-sm">
         {state.label}
       </Button>
+    </div>
+  );
+}
+
+// Removes the game from the target console (see server/uninstall). Shown once
+// the console reports the base as installed.
+function UninstallAction({ group }) {
+  const { target, uninstalls, uninstall, pendingInstalls } = useApp();
+  const [confirming, setConfirming] = useState(false);
+  const [sending, setSending] = useState(false);
+  if (!target || !group.base || !group.isBaseInstalled) return null;
+  const job = uninstalls.find((entry) => entry.consoleId === target.id && entry.title_id === group.title_id);
+  const running = job?.state === 'running';
+  const online = Boolean(target.status?.online);
+  const reason = running || !online ? ''
+    : uninstalls.some((entry) => entry.consoleId === target.id && entry.state === 'running') ? 'Another game is being uninstalled'
+    : pendingInstalls.some((entry) => entry.consoleId === target.id) ? 'Available once the install queue for this console is done'
+    : '';
+  const confirm = async () => {
+    setSending(true);
+    await uninstall(target.id, group.title_id);
+    setSending(false);
+    setConfirming(false);
+  };
+  return (
+    <div className="flex flex-col items-stretch gap-1.5">
+      <Button tone="danger" icon="trash" busy={running} disabled={!online || running || Boolean(reason)} onClick={() => setConfirming(true)} className="w-full">
+        {running ? `${job.phase || 'Uninstalling'}…` : `Uninstall from ${target.name}`}
+      </Button>
+      {reason && <p className="text-xs text-zinc-500 text-center">{reason}</p>}
+      {!running && job?.state === 'failed' && <p className="text-xs text-amber-400 text-center">Last attempt: {job.error}</p>}
+      {confirming && (
+        <Modal
+          title="Uninstall game"
+          onClose={() => setConfirming(false)}
+          footer={<>
+            <Button tone="ghost" onClick={() => setConfirming(false)}>Keep</Button>
+            <Button tone="danger" icon="trash" onClick={confirm} busy={sending}>Uninstall</Button>
+          </>}
+        >
+          <div className="space-y-3 text-sm text-zinc-300 leading-relaxed">
+            <p>
+              Uninstall <strong className="text-white">{group.title_name}</strong> from <strong className="text-white">{target.name}</strong>?
+            </p>
+            <p>The game, its update and its DLC are removed from the console. Saved data stays on the console, and you can install the game again from here.</p>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -274,7 +322,7 @@ export default function TitleView({ id }) {
           </div>
 
           {/* Base action */}
-          <div className="shrink-0 w-full lg:w-auto lg:min-w-[19rem]">
+          <div className="shrink-0 w-full lg:w-auto lg:min-w-[19rem] space-y-2.5">
             {!base ? (
               <div className="px-5 py-3 rounded bg-white/5 border border-white/10 text-sm font-medium text-zinc-400 text-center">No Base PKG in Library</div>
             ) : baseDone ? (
@@ -301,6 +349,7 @@ export default function TitleView({ id }) {
                 </Button>
               </div>
             )}
+            <UninstallAction group={group} />
           </div>
         </div>
 

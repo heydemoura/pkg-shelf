@@ -2005,6 +2005,10 @@ class MockConsole {
     this.installedDlc = [...(o.installedDlc || [])].map(String);
     this.leftovers = new Set(o.leftovers || []);
     this.partial = new Set(o.partial || []);
+    // ELF loader stand-in for PKG Shelf's uninstall payload (null: none).
+    this.requestedLoaderPort = o.loaderPort === undefined ? 0 : o.loaderPort;
+    this.uninstall = { code: 0, removes: true, delayMs: positive(o.uninstallMs, 300, 'uninstallMs') };
+    this.payloads = [];
 
     this.events = new EventEmitter();
     this.events.setMaxListeners(0);
@@ -2425,12 +2429,15 @@ class MockConsole {
         resolve(server.address().port);
       });
     });
+    this.loaderServer = net.createServer((socket) => this.handleLoader(socket));
     try {
       this.port = await listen(this.httpServer, this.requestedPort);
       this.wsPort = await listen(this.wsServer, this.requestedWsPort);
+      if (this.requestedLoaderPort !== null) this.loaderPort = await listen(this.loaderServer, this.requestedLoaderPort);
     } catch (error) {
       this.httpServer.close();
       this.wsServer.close();
+      this.loaderServer.close();
       throw error;
     }
     const shown = this.host === '0.0.0.0' || this.host === '::' ? '127.0.0.1' : this.host;
@@ -2464,7 +2471,46 @@ class MockConsole {
       server.closeAllConnections?.();
       return undefined;
     });
-    await Promise.all([shut(this.httpServer), shut(this.wsServer)]);
+    await Promise.all([shut(this.httpServer), shut(this.wsServer), shut(this.loaderServer)]);
+  }
+
+  // ── ELF loader stand-in (elfldr, port 9021 on a console) ──
+  // Takes PKG Shelf's uninstall payload the way the console does: reads the
+  // ELF until the sender closes its side, finds the title written after the
+  // payload's marker and answers with the payload's lines, after a system log
+  // line like the ones the console mixes in. The title disappears from the
+  // installed apps shortly after, as the system deletes in the background.
+  handleLoader(socket) {
+    const chunks = [];
+    socket.on('error', () => {});
+    socket.on('data', (chunk) => chunks.push(chunk));
+    socket.on('end', () => {
+      const elf = Buffer.concat(chunks);
+      const marker = Buffer.from('PKGSHELF-UNINSTALL-TITLE:');
+      const at = elf.indexOf(marker);
+      if (elf.length < 4 || elf.readUInt32BE(0) !== 0x7f454c46 || at < 0) {
+        socket.end('[elfldr.elf] Unknown payload format\n\r\0');
+        return;
+      }
+      const title = elf.toString('latin1', at + marker.length, at + marker.length + 9);
+      const { code, removes, delayMs } = this.uninstall;
+      this.payloads.push({ title, at: Date.now() });
+      const hex = (n) => `0x${(n >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
+      const lines = [
+        '[SceLncUtil] lnc_util_ipc_client.cpp(382) getAppStatus: LNC_ISOK::0x80940004',
+        'PKGSHELF uninstall 1', `PKGSHELF title=${title}`, 'PKGSHELF user=0x00000000', 'PKGSHELF init=0x00000000', `PKGSHELF app=${hex(code)}`,
+      ];
+      if (code === 0) lines.push('PKGSHELF patch=0x00000000', 'PKGSHELF addcont=0x80A30003');
+      lines.push('PKGSHELF done');
+      if (code === 0 && removes) {
+        setTimeout(() => {
+          delete this.installed[title];
+          this.installedDlc = this.installedDlc.filter((contentId) => !contentId.includes(`-${title}_`));
+          this.events.emit('uninstalled', title);
+        }, delayMs).unref?.();
+      }
+      socket.end(`${lines.join('\n')}\n`);
+    });
   }
 
   waitForJob(id, states, timeoutMs = 30000) {
@@ -2518,8 +2564,12 @@ class MockConsole {
       toJSON() { return self.snapshot(); },
     };
     return {
-      url: this.url, wsUrl: this.wsUrl, host: this.host, port: this.port, wsPort: this.wsPort, name: this.name, version: this.version,
+      url: this.url, wsUrl: this.wsUrl, host: this.host, port: this.port, wsPort: this.wsPort, loaderPort: this.loaderPort, name: this.name, version: this.version,
       state, events: this.events,
+      // Uninstall payloads received, and how the next ones are answered:
+      // { code } refuses with that code; { removes: false } accepts but keeps the game.
+      get payloads() { return self.payloads; },
+      setUninstall: (behaviour) => Object.assign(this.uninstall, behaviour),
       setSpeed: (n) => this.setSpeed(n),
       pause: () => this.pause(),
       resume: () => this.resume(),
@@ -2547,14 +2597,18 @@ class MockConsole {
  *   liveTimeoutMs (300000), headerWaitMs (120000), seekResendMs (2000)
  *   tickMs (100), checkingMs (100), cancelCleanupMs (250)
  *   headerRepeats (3), reqsPerHeader (2), readers (2, or 1 below 32 slots), tailProbe (false)
+ *   loaderPort         ELF loader stand-in for PKG Shelf's uninstall payload (0 = ephemeral, null = none)
+ *   uninstallMs        how long an accepted uninstall takes to remove the title (300)
  *
  * The returned handle:
- *   url, wsUrl, host, port, wsPort, name, version
+ *   url, wsUrl, host, port, wsPort, loaderPort, name, version
  *   state      live view of the console: installed, installedDlc, queue (job snapshots), activeId,
  *              installs ({ jobId, title_id, kind, bytesRead, sha256?, completedAt, ... } per finished install),
  *              failures, installer (the /api/poll object), upload (the /api/upload/status object),
  *              storage, stats (seeks, acks, busy, evictions, uploader_disconnects, ...), paused, speed
  *   setSpeed(bytesPerSecond), pause(), resume()
+ *   payloads           uninstall payloads received ({ title, at })
+ *   setUninstall({ code, removes, delayMs })  how the next uninstalls are answered
  *   pauseAt(percent)   pause by itself once the active (or next) install reaches this progress
  *   skipTo(percent)    fast-forward the active (or next) install; skipped bytes count as delivered
  *   failNext(message, { at: 'finalize' | 'now' })   fail the active or next install (null clears the request)

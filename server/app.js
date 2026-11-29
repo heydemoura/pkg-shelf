@@ -10,6 +10,7 @@ import { ConsoleRegistry } from './consoles/registry.js';
 import { InstallManager } from './installs/manager.js';
 import { createPkgParser, UPSTREAM } from './parser/index.js';
 import { TrophyCollector } from './trophies/collector.js';
+import { Uninstaller } from './uninstall/index.js';
 
 const SCAN_INTERVALS = [0, 5, 10, 30, 60, 360, 1440];
 // Automatic trophy sync, in minutes (0 = only when asked).
@@ -70,6 +71,9 @@ export async function createApp(config, overrides = {}) {
   const consoles = new ConsoleRegistry({ dataDir: config.dataDir, library });
   const installs = new InstallManager({ dataDir: config.dataDir, library, consoles });
   const trophies = new TrophyCollector({ dataDir: config.dataDir, consoles });
+  const uninstaller = new Uninstaller({ consoles, installs, library, ...overrides.uninstall });
+  // Installs queued while a console uninstalls a game wait for it to finish.
+  installs.hold = (consoleId) => uninstaller.running(consoleId);
   const hub = new EventHub();
   hub.onAudience = (present) => consoles.setWatched(present);
 
@@ -89,6 +93,10 @@ export async function createApp(config, overrides = {}) {
   installs.on('progress', (patches) => hub.send('progress', patches));
   trophies.on('change', () => hub.send('trophies', { revision: trophies.revision }));
   trophies.on('progress', (status) => hub.send('trophy-sync', status));
+  uninstaller.on('change', () => {
+    hub.send('uninstalls', uninstaller.list());
+    for (const entry of consoles.list()) if (!uninstaller.running(entry.id)) installs.resume(entry.id);
+  });
 
   const router = new Router();
   router.get('/api/meta', () => ({
@@ -167,6 +175,10 @@ export async function createApp(config, overrides = {}) {
     return consoles.eligibility(params.id);
   });
 
+  // ---- uninstalling -----------------------------------------------------------
+  router.get('/api/uninstalls', () => uninstaller.list());
+  router.post('/api/consoles/:id/uninstall', ({ params, body }) => uninstaller.start(params.id, body?.titleId));
+
   // ---- installs ------------------------------------------------------------
   router.get('/api/installs', () => ({ jobs: installs.list() }));
   router.post('/api/installs', ({ body }) => installs.enqueue(String(body.consoleId || ''), body.packageIds));
@@ -193,6 +205,7 @@ export async function createApp(config, overrides = {}) {
       ['consoles', consoles.list()],
       ['installs', installs.list()],
       ['trophies', { revision: trophies.revision }],
+      ['uninstalls', uninstaller.list()],
     ]);
   });
 

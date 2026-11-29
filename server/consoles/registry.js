@@ -39,7 +39,10 @@ function validate(input, existing, selfId) {
   // The console's FTP server (ftpsrv) is used to read trophy data.
   const ftpPort = input.ftpPort === undefined || input.ftpPort === '' || input.ftpPort === null ? 2121 : Number(input.ftpPort);
   if (!Number.isInteger(ftpPort) || ftpPort < 1 || ftpPort > 65535) throw new HttpError(400, 'FTP port must be between 1 and 65535');
-  return { name, host: hostname, port, ftpPort };
+  // The console's ELF loader (elfldr) runs the payload that uninstalls games.
+  const loaderPort = input.loaderPort === undefined || input.loaderPort === '' || input.loaderPort === null ? 9021 : Number(input.loaderPort);
+  if (!Number.isInteger(loaderPort) || loaderPort < 1 || loaderPort > 65535) throw new HttpError(400, 'ELF loader port must be between 1 and 65535');
+  return { name, host: hostname, port, ftpPort, loaderPort };
 }
 
 function summarizeQueue(queue) {
@@ -131,7 +134,7 @@ export class ConsoleRegistry extends EventEmitter {
 
   update(id, input) {
     const entry = this.#entry(id);
-    const fields = validate({ name: entry.name, host: entry.host, port: entry.port, ftpPort: entry.ftpPort, ...input }, this.#store.data.consoles, id);
+    const fields = validate({ name: entry.name, host: entry.host, port: entry.port, ftpPort: entry.ftpPort, loaderPort: entry.loaderPort, ...input }, this.#store.data.consoles, id);
     const moved = fields.host !== entry.host || fields.port !== entry.port;
     Object.assign(entry, fields);
     this.#store.touch();

@@ -157,11 +157,12 @@ function ConsoleForm({ initial, onClose }) {
   const [host, setHost] = useState(initial?.host || '');
   const [port, setPort] = useState(String(initial?.port || 8844));
   const [ftpPort, setFtpPort] = useState(String(initial?.ftpPort || 2121));
+  const [loaderPort, setLoaderPort] = useState(String(initial?.loaderPort || 9021));
   const [probe, setProbe] = useState(null); // { state: 'busy' } | result
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const fields = () => ({ name: name.trim(), host: host.trim(), port: Number(port) || 8844, ftpPort: Number(ftpPort) || 2121 });
+  const fields = () => ({ name: name.trim(), host: host.trim(), port: Number(port) || 8844, ftpPort: Number(ftpPort) || 2121, loaderPort: Number(loaderPort) || 9021 });
 
   const test = async () => {
     setError('');
@@ -208,19 +209,24 @@ function ConsoleForm({ initial, onClose }) {
         <Field label="Name" hint="Shown on installs and in the target picker.">
           <input className={`${inputClass} !font-sans`} value={name} onChange={(event) => setName(event.target.value)} placeholder="PS5 · Living Room" maxLength={48} />
         </Field>
-        <div className="grid grid-cols-[1fr_5.5rem_5.5rem] gap-3">
+        <div className="grid grid-cols-[1fr_5.5rem] gap-3">
           <Field label="IP address">
             <input className={inputClass} value={host} onChange={(event) => { setHost(event.target.value); setProbe(null); }} placeholder="192.168.0.50" inputMode="decimal" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
           </Field>
           <Field label="Port">
             <input className={inputClass} value={port} onChange={(event) => { setPort(event.target.value.replace(/\D/g, '').slice(0, 5)); setProbe(null); }} inputMode="numeric" />
           </Field>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
           <Field label="FTP port">
             <input className={inputClass} value={ftpPort} onChange={(event) => setFtpPort(event.target.value.replace(/\D/g, '').slice(0, 5))} inputMode="numeric" aria-label="FTP port" />
           </Field>
+          <Field label="ELF loader port">
+            <input className={inputClass} value={loaderPort} onChange={(event) => setLoaderPort(event.target.value.replace(/\D/g, '').slice(0, 5))} inputMode="numeric" aria-label="ELF loader port" />
+          </Field>
         </div>
         <p className="text-xs text-zinc-500 leading-relaxed">
-          PKG Manager must be running on the console. Its address is shown in the PS5 network settings; the port is 8844 unless you changed it. Trophies are read through the console's FTP server (ftpsrv, port 2121).
+          PKG Manager must be running on the console. Its address is shown in the PS5 network settings; the port is 8844 unless you changed it. Trophies are read through the console's FTP server (ftpsrv, port 2121). Uninstalling sends a small payload to its ELF loader (elfldr, port 9021).
         </p>
 
         {error && <Banner tone="rose">{error}</Banner>}

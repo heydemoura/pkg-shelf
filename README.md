@@ -33,6 +33,8 @@ Every page and state is in [docs/screenshots](docs/screenshots).
   Consoles install in parallel; packages for one console run one after another, and a base
   is always sent before its own update or DLC.
 - Installs run on the server. Close the browser and they carry on.
+- Uninstall a game from a console (with its update and DLC) from its title page. See
+  [docs/uninstall.md](docs/uninstall.md).
 - Trophy collection: every console user's PS5 trophy lists and progress, read from the
   console's own trophy files over FTP and kept on the server. Syncs on its own every 15
   minutes by default, when a console comes online and when you open a trophy page. See
@@ -49,6 +51,8 @@ Every page and state is in [docs/screenshots](docs/screenshots).
   console (ports 8844 and 18842); the console never connects back.
 - For trophies only: [ftpsrv](https://github.com/ps5-payload-dev/ftpsrv) running on the
   console (port 2121 by default; set per console). It is only read from.
+- For uninstalling only: the console's ELF loader ([elfldr](https://github.com/ps5-payload-dev/elfldr),
+  port 9021 by default; set per console). PKG Shelf sends it a small payload of its own.
 
 ## Quick start
 
