@@ -99,6 +99,47 @@ WantedBy=multi-user.target
 The service user needs read access to the library folders and write access to the data
 folder. Package files are only read.
 
+### Install it as an app (phones)
+
+PKG Shelf is a PWA: it can be installed to a phone's home screen and opens in its own
+window. **Settings → App** explains how for the current browser, or shows an install button.
+
+- **Android (Chrome, Edge, Samsung Internet):** browsers only install apps from a secure
+  `https://` address. Put PKG Shelf behind a reverse proxy with a certificate (see below).
+  Then use the Install button, or the browser menu's *Install app*.
+- **iPhone and iPad (Safari):** Share → *Add to Home Screen*. This also works from a plain
+  `http://` address, without the offline page.
+
+When the server can't be reached (away from home), the installed app still opens. It says
+so and keeps retrying.
+
+PKG Shelf has no sign-in, so the proxy route must stay inside your network. With Traefik
+and its file provider, for example (use your own entry point and certificate resolver):
+
+```yaml
+http:
+  routers:
+    pkgshelf:
+      rule: Host(`pkgshelf.example.home`)
+      entryPoints: [websecure]
+      middlewares: [lan-only]
+      service: pkgshelf
+      tls:
+        certResolver: letsencrypt
+  middlewares:
+    lan-only:
+      ipAllowList:
+        sourceRange: [192.168.0.0/24]
+  services:
+    pkgshelf:
+      loadBalancer:
+        servers:
+          - url: http://192.168.0.109:8833
+```
+
+PKG Shelf needs nothing else behind a proxy. It compares a request's `Origin` with the
+`Host` header the proxy passes on, and the live updates are plain server-sent events.
+
 ## How installs work
 
 PKG Shelf does what PKG Manager's own web page does when you drop a file on *Direct
