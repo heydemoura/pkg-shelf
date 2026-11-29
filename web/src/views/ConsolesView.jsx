@@ -7,6 +7,8 @@ import { api } from '../lib/api.js';
 import { formatBytes, timeAgo, tooOldText } from '../lib/format.js';
 import { DotGlyph, DotLoader, DotMeter, Led } from '../components/dot.jsx';
 import { Banner, Button, Chip, EmptyState, Field, Icon, IconButton, Modal, inputClass } from '../components/ui.jsx';
+import { SyncButton } from '../components/trophies.jsx';
+import { plural } from '../lib/format.js';
 
 function StorageRow({ tag, volume, color }) {
   if (!volume || (volume.available === false)) {
@@ -30,6 +32,23 @@ function StorageRow({ tag, volume, color }) {
         </div>
         <DotMeter value={percent} pitch={6} color={color} className="mt-1" label={`${tag} storage used`} />
       </div>
+    </div>
+  );
+}
+
+function TrophyRow({ consoleId }) {
+  const { trophies } = useApp();
+  const status = trophies.consoles[consoleId] || {};
+  const sets = new Set(Object.values(status.progress || {}).flatMap((sets_) => Object.keys(sets_))).size;
+  return (
+    <div className="flex items-center gap-2.5 text-xs min-w-0">
+      <DotGlyph name="trophies" cell={2} color={status.error ? '#fbbf24' : status.syncedAt ? '#7ad7ff' : '#52525b'} />
+      <span className={`truncate ${status.error && !status.syncing ? 'text-amber-300' : 'text-zinc-300'}`}>
+        {status.syncing ? `Syncing trophies: ${status.phase}${status.total ? ` ${status.done}/${status.total}` : ''}`
+          : status.error ? `Trophy sync failed: ${status.error}`
+          : status.syncedAt ? `Trophies synced ${timeAgo(status.syncedAt)} · ${plural(sets, 'game')} · ${plural((status.users || []).length, 'user')}`
+          : 'Trophies not synced yet (needs ftpsrv on the console)'}
+      </span>
     </div>
   );
 }
@@ -108,9 +127,11 @@ function ConsoleCard({ entry, isTarget, jobs, onTarget, onEdit, onRemove, onRefr
         {queuedCount > 0 && <span className="font-mono text-zinc-500 whitespace-nowrap">{working ? '+' : ''}{queuedCount} {working ? 'queued' : 'waiting'}</span>}
         {!online && !unknown && status.lastSeenAt ? <span className="font-mono text-zinc-600 whitespace-nowrap ml-auto">seen {timeAgo(status.lastSeenAt)}</span> : null}
       </div>
+      <TrophyRow consoleId={entry.id} />
 
       <div className="flex flex-wrap items-center gap-2">
         {!isTarget && <Button size="sm" tone="primary" icon="target" onClick={() => onTarget(entry.id)}>Set as target</Button>}
+        <SyncButton consoleId={entry.id} />
         <Button size="sm" onClick={refresh} busy={refreshing}>
           <Icon name="refresh" className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           {online ? 'Refresh' : 'Retry'}
@@ -133,11 +154,12 @@ function ConsoleForm({ initial, onClose }) {
   const [name, setName] = useState(initial?.name || '');
   const [host, setHost] = useState(initial?.host || '');
   const [port, setPort] = useState(String(initial?.port || 8844));
+  const [ftpPort, setFtpPort] = useState(String(initial?.ftpPort || 2121));
   const [probe, setProbe] = useState(null); // { state: 'busy' } | result
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const fields = () => ({ name: name.trim(), host: host.trim(), port: Number(port) || 8844 });
+  const fields = () => ({ name: name.trim(), host: host.trim(), port: Number(port) || 8844, ftpPort: Number(ftpPort) || 2121 });
 
   const test = async () => {
     setError('');
@@ -184,16 +206,19 @@ function ConsoleForm({ initial, onClose }) {
         <Field label="Name" hint="Shown on installs and in the target picker.">
           <input className={`${inputClass} !font-sans`} value={name} onChange={(event) => setName(event.target.value)} placeholder="PS5 · Living Room" maxLength={48} />
         </Field>
-        <div className="grid grid-cols-[1fr_7rem] gap-3">
+        <div className="grid grid-cols-[1fr_5.5rem_5.5rem] gap-3">
           <Field label="IP address">
             <input className={inputClass} value={host} onChange={(event) => { setHost(event.target.value); setProbe(null); }} placeholder="192.168.0.50" inputMode="decimal" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
           </Field>
           <Field label="Port">
             <input className={inputClass} value={port} onChange={(event) => { setPort(event.target.value.replace(/\D/g, '').slice(0, 5)); setProbe(null); }} inputMode="numeric" />
           </Field>
+          <Field label="FTP port">
+            <input className={inputClass} value={ftpPort} onChange={(event) => setFtpPort(event.target.value.replace(/\D/g, '').slice(0, 5))} inputMode="numeric" aria-label="FTP port" />
+          </Field>
         </div>
         <p className="text-xs text-zinc-500 leading-relaxed">
-          PKG Manager must be running on the console. Its address is shown in the PS5 network settings; the port is 8844 unless you changed it.
+          PKG Manager must be running on the console. Its address is shown in the PS5 network settings; the port is 8844 unless you changed it. Trophies are read through the console's FTP server (ftpsrv, port 2121).
         </p>
 
         {error && <Banner tone="rose">{error}</Banner>}

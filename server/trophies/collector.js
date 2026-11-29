@@ -1,0 +1,259 @@
+// Trophy collection: reads trophy data from a console over its FTP server and
+// keeps it in PKG Shelf's data folder.
+//
+// What a sync reads (all read-only, see docs/trophies.md):
+//   /user/home/<user>/username.dat                         console users
+//   /system_data/priv/appmeta/<title>/trophy2/npbind.dat   PS5 title -> trophy set
+//   /system_data/priv/appmeta/<title>/npbind.dat           PS4 title -> trophy set
+//   /user/trophy2/nobackup/conf/<set>/TROPHY.UCP           PS5 set: names, grades, pictures
+//   /user/home/<user>/trophy2/nobackup/data/<set>/TRPTITLE.DAT   a user's progress
+// PS4 trophy progress lives in an encrypted per-user image and is not read.
+import { EventEmitter } from 'node:events';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { JsonStore } from '../store.js';
+import { FtpClient } from './ftp.js';
+import { describeSet, pickLanguage, readProgress, readUcpTable, setIdFromNpbind, ucpTableSize, userName } from './formats.js';
+
+const TITLE_ID = /^[A-Z]{4}\d{5}$/;
+const SET_DIR = /^NPWR\d{5}_\d{2}$/;
+const USER_DIR = /^[0-9a-f]{8}$/;
+
+export class TrophyCollector extends EventEmitter {
+  #store;
+  #iconDir;
+  #consoles;
+  #syncs = new Map(); // consoleId -> live status
+  revision = 1;
+
+  constructor({ dataDir, consoles }) {
+    super();
+    this.#consoles = consoles;
+    this.#iconDir = path.join(dataDir, 'trophy-icons');
+    fs.mkdirSync(this.#iconDir, { recursive: true });
+    this.#store = new JsonStore(path.join(dataDir, 'trophies.json'), { sets: {}, consoles: {} });
+  }
+
+  iconFile(name) {
+    return /^[a-f0-9]{32}$/.test(name) ? path.join(this.#iconDir, `${name}.png`) : null;
+  }
+
+  status(consoleId) {
+    const saved = this.#store.data.consoles[consoleId];
+    const live = this.#syncs.get(consoleId);
+    return {
+      consoleId,
+      syncing: Boolean(live),
+      phase: live?.phase || '',
+      done: live?.done || 0,
+      total: live?.total || 0,
+      syncedAt: saved?.syncedAt || 0,
+      error: live ? '' : saved?.error || '',
+      // Files the last sync could not read; they are read again on the next one.
+      skipped: live ? [] : saved?.skipped || [],
+    };
+  }
+
+  snapshot() {
+    const consoles = {};
+    for (const entry of this.#consoles.list()) {
+      const saved = this.#store.data.consoles[entry.id];
+      consoles[entry.id] = {
+        ...this.status(entry.id),
+        users: saved?.users || [],
+        titles: saved?.titles || {},
+        progress: saved?.progress || {},
+      };
+    }
+    return { revision: this.revision, sets: this.#store.data.sets, consoles };
+  }
+
+  #changed() {
+    this.revision++;
+    this.#store.touch();
+    this.emit('change');
+  }
+
+  #progress(consoleId, patch) {
+    const live = this.#syncs.get(consoleId);
+    if (!live) return;
+    Object.assign(live, patch);
+    this.emit('progress', this.status(consoleId));
+  }
+
+  // Starts a sync unless one is running; resolves when it has started.
+  sync(consoleId) {
+    const console_ = this.#consoles.get(consoleId);
+    if (!this.#syncs.has(consoleId)) {
+      this.#syncs.set(consoleId, { phase: 'Connecting', done: 0, total: 0 });
+      this.emit('progress', this.status(consoleId));
+      void this.#run(console_).finally(() => {
+        this.#syncs.delete(consoleId);
+        this.emit('progress', this.status(consoleId));
+      });
+    }
+    return this.status(consoleId);
+  }
+
+  async #run(console_) {
+    const saved = this.#store.data.consoles[console_.id] ||= { syncedAt: 0, error: '', users: [], titles: {}, progress: {} };
+    const ftp = new FtpClient();
+    // One unreadable file skips only itself. Its size and time are not stored,
+    // so the next sync reads it again. A lost connection still fails the sync.
+    const skipped = [];
+    const skip = (file, error) => {
+      if (error.unreachable) throw error;
+      skipped.push({ file, reason: error.message });
+      console.warn(`[trophies] ${console_.name}: skipped ${file}: ${error.message}`);
+    };
+    try {
+      await ftp.connect(console_.host, console_.ftpPort || 2121);
+      await this.#readUsers(ftp, console_.id, saved);
+      await this.#readTitles(ftp, console_.id, saved);
+      await this.#readSets(ftp, console_.id, skip);
+      await this.#readProgress(ftp, console_.id, saved, skip);
+      saved.syncedAt = Date.now();
+      saved.error = '';
+    } catch (error) {
+      saved.error = error.message || 'Trophy sync failed';
+      if (!(error instanceof Error) || !('unreachable' in error)) console.error(`[trophies] ${console_.name}: ${error.stack || error}`);
+    } finally {
+      saved.skipped = skipped;
+      await ftp.close();
+      this.#changed();
+    }
+  }
+
+  async #readUsers(ftp, consoleId, saved) {
+    this.#progress(consoleId, { phase: 'Reading users' });
+    const users = [];
+    for (const entry of await ftp.list('/user/home')) {
+      if (entry.type !== 'dir' || !USER_DIR.test(entry.name)) continue;
+      let name = entry.name;
+      try { name = userName(await ftp.read(`/user/home/${entry.name}/username.dat`)) || entry.name; } catch {}
+      users.push({ id: entry.name, name });
+    }
+    saved.users = users;
+  }
+
+  // Which trophy set each installed title uses. Known titles are not read again.
+  async #readTitles(ftp, consoleId, saved) {
+    const titles = (await ftp.list('/system_data/priv/appmeta')).filter((entry) => entry.type === 'dir' && TITLE_ID.test(entry.name));
+    const unknown = titles.filter((entry) => !(entry.name in saved.titles));
+    this.#progress(consoleId, { phase: 'Matching games to trophy sets', done: 0, total: unknown.length });
+    for (const entry of unknown) {
+      let setId = '';
+      for (const file of ['trophy2/npbind.dat', 'npbind.dat']) {
+        try {
+          setId = setIdFromNpbind(await ftp.read(`/system_data/priv/appmeta/${entry.name}/${file}`, { length: 4096 }));
+        } catch (error) {
+          if (error.unreachable) throw error;
+        }
+        if (setId) break;
+      }
+      saved.titles[entry.name] = setId;
+      this.#progress(consoleId, { done: this.#syncs.get(consoleId).done + 1 });
+    }
+  }
+
+  // Set definitions (PS5): only new or changed sets are read.
+  async #readSets(ftp, consoleId, skip) {
+    let dirs = [];
+    try {
+      dirs = (await ftp.list('/user/trophy2/nobackup/conf')).filter((entry) => entry.type === 'dir' && SET_DIR.test(entry.name));
+    } catch (error) {
+      if (error.unreachable) throw error;
+      return; // no PS5 trophy sets on this console yet
+    }
+    const work = [];
+    for (const dir of dirs) {
+      const files = await ftp.list(`/user/trophy2/nobackup/conf/${dir.name}`);
+      const ucp = files.find((entry) => entry.name === 'TROPHY.UCP');
+      const stored = this.#store.data.sets[dir.name];
+      if (ucp && !(stored && stored.ucpSize === ucp.size && stored.ucpModified === ucp.modified)) work.push([dir.name, ucp]);
+    }
+    this.#progress(consoleId, { phase: 'Reading trophy lists', done: 0, total: work.length });
+    for (const [setId, ucp] of work) {
+      try {
+        this.#store.data.sets[setId] = await this.#readSet(ftp, setId, ucp);
+        this.#changed();
+      } catch (error) {
+        skip(`${setId}/TROPHY.UCP`, error);
+      }
+      this.#progress(consoleId, { done: this.#syncs.get(consoleId).done + 1 });
+    }
+  }
+
+  async #readSet(ftp, setId, ucp) {
+    const file = `/user/trophy2/nobackup/conf/${setId}/TROPHY.UCP`;
+    const head = await ftp.read(file, { length: 0x60 });
+    const table = readUcpTable(await ftp.read(file, { length: ucpTableSize(head) }));
+    const part = async (name) => {
+      const entry = table.get(name);
+      return entry ? ftp.read(file, { offset: entry.offset, length: entry.size }) : null;
+    };
+    const conf = JSON.parse((await part('tropconf.json'))?.toString('utf8') || '{}');
+    const language = pickLanguage(table, conf.defaultLanguage);
+    const meta = language ? JSON.parse((await part(`tropmeta_${language}.json`)).toString('utf8')) : null;
+    const set = describeSet({ trophyNpCommId: setId, ...conf }, meta);
+    const iconName = [`icon0_${language}.png`, `icon0_${conf.defaultLanguage}.png`, ...[...table.keys()].filter((name) => name.startsWith('icon0'))].find((name) => table.has(name));
+    set.icon = iconName ? await this.#saveIcon(await part(iconName)) : '';
+    for (const trophy of set.trophies) {
+      trophy.icon = await this.#saveIcon(await part(`trop${String(trophy.id).padStart(4, '0')}.png`));
+    }
+    return { ...set, language, ucpSize: ucp.size, ucpModified: ucp.modified };
+  }
+
+  async #saveIcon(png) {
+    if (!png || png.length < 8 || png.readUInt32BE(0) !== 0x89504e47) return '';
+    const name = crypto.createHash('sha256').update(png).digest('hex').slice(0, 32);
+    const target = path.join(this.#iconDir, `${name}.png`);
+    if (!fs.existsSync(target)) {
+      const temporary = `${target}.${process.pid}.tmp`;
+      await fs.promises.writeFile(temporary, png);
+      await fs.promises.rename(temporary, target);
+    }
+    return name;
+  }
+
+  // Each user's progress; a TRPTITLE.DAT is read again only when it changed.
+  async #readProgress(ftp, consoleId, saved, skip) {
+    const work = [];
+    for (const user of saved.users) {
+      const base = `/user/home/${user.id}/trophy2/nobackup/data`;
+      let dirs = [];
+      try {
+        dirs = (await ftp.list(base)).filter((entry) => entry.type === 'dir' && SET_DIR.test(entry.name));
+      } catch (error) {
+        if (error.unreachable) throw error;
+        continue; // this user has no PS5 trophy data
+      }
+      const known = saved.progress[user.id] ||= {};
+      for (const dir of dirs) {
+        const file = (await ftp.list(`${base}/${dir.name}`)).find((entry) => entry.name === 'TRPTITLE.DAT');
+        const stored = known[dir.name];
+        if (file && !(stored && stored.size === file.size && stored.modified === file.modified)) work.push([user.id, dir.name, file]);
+      }
+      for (const setId of Object.keys(known)) {
+        if (!dirs.some((dir) => dir.name === setId)) delete known[setId];
+      }
+    }
+    this.#progress(consoleId, { phase: 'Reading progress', done: 0, total: work.length });
+    for (const [userId, setId, file] of work) {
+      try {
+        const progress = readProgress(await ftp.read(`/user/home/${userId}/trophy2/nobackup/data/${setId}/TRPTITLE.DAT`));
+        const earned = {};
+        for (const [id, state] of progress.trophies) if (state.earned) earned[id] = state.earnedAt;
+        saved.progress[userId][setId] = { size: file.size, modified: file.modified, earned };
+      } catch (error) {
+        skip(`${userId}/${setId}/TRPTITLE.DAT`, error);
+      }
+      this.#progress(consoleId, { done: this.#syncs.get(consoleId).done + 1 });
+    }
+  }
+
+  flush() {
+    this.#store.flushSync();
+  }
+}

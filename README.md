@@ -33,6 +33,9 @@ Every page and state is in [docs/screenshots](docs/screenshots).
   Consoles install in parallel; packages for one console run one after another, and a base
   is always sent before its own update or DLC.
 - Installs run on the server. Close the browser and they carry on.
+- Trophy collection: every console user's PS5 trophy lists and progress, read from the
+  console's own trophy files over FTP and kept on the server. See
+  [docs/trophies.md](docs/trophies.md).
 - Works on phones.
 
 ## Requirements
@@ -43,6 +46,8 @@ Every page and state is in [docs/screenshots](docs/screenshots).
   as well; the PS4 console itself is not supported by PKG Manager.
 - The server and the consoles on the same network. The server opens connections to the
   console (ports 8844 and 18842); the console never connects back.
+- For trophies only: [ftpsrv](https://github.com/ps5-payload-dev/ftpsrv) running on the
+  console (port 2121 by default; set per console). It is only read from.
 
 ## Quick start
 
@@ -146,6 +151,8 @@ npm test
 - Multi-part packages (`.pkg.partN` files made with PKG Manager's `pkg_split.py` for disc
   swapping) are not listed. Install those from USB or disc with PKG Manager.
 - One install at a time per console. That is how the console's installer works.
+- PS4 trophies can't be read: the console keeps them in an encrypted image. PS4 games are
+  matched to their trophy sets, but their lists and progress need code on the console.
 
 ## Development
 

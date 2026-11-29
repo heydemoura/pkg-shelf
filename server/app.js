@@ -9,6 +9,7 @@ import { Library } from './library/library.js';
 import { ConsoleRegistry } from './consoles/registry.js';
 import { InstallManager } from './installs/manager.js';
 import { createPkgParser, UPSTREAM } from './parser/index.js';
+import { TrophyCollector } from './trophies/collector.js';
 
 const SCAN_INTERVALS = [0, 5, 10, 30, 60, 360, 1440];
 
@@ -66,6 +67,7 @@ export async function createApp(config, overrides = {}) {
   const library = new Library({ dataDir: config.dataDir, parser, parserInfo: UPSTREAM, settings });
   const consoles = new ConsoleRegistry({ dataDir: config.dataDir, library });
   const installs = new InstallManager({ dataDir: config.dataDir, library, consoles });
+  const trophies = new TrophyCollector({ dataDir: config.dataDir, consoles });
   const hub = new EventHub();
   hub.onAudience = (present) => consoles.setWatched(present);
 
@@ -83,6 +85,8 @@ export async function createApp(config, overrides = {}) {
   consoles.on('eligibility', (consoleId) => hub.send('eligibility', { consoleId }));
   installs.on('change', () => hub.send('installs', installs.list()));
   installs.on('progress', (patches) => hub.send('progress', patches));
+  trophies.on('change', () => hub.send('trophies', { revision: trophies.revision }));
+  trophies.on('progress', (status) => hub.send('trophy-sync', status));
 
   const router = new Router();
   router.get('/api/meta', () => ({
@@ -98,6 +102,14 @@ export async function createApp(config, overrides = {}) {
     library.requestScan();
     return library.status();
   });
+  // ---- trophies --------------------------------------------------------------
+  router.get('/api/trophies', () => trophies.snapshot());
+  router.post('/api/consoles/:id/trophies/sync', ({ params }) => trophies.sync(params.id));
+  router.get('/api/trophy-icons/:name', async ({ req, res, params }) => {
+    const file = trophies.iconFile(params.name.replace(/\.png$/, ''));
+    if (!file || !await sendFile(req, res, file, { immutable: true, type: 'image/png' })) throw new HttpError(404, 'Icon not found');
+  });
+
   router.get('/api/icons/:name', async ({ req, res, params }) => {
     const file = library.iconFile(params.name.replace(/\.png$/, ''));
     if (!file || !await sendFile(req, res, file, { immutable: true, type: 'image/png' })) throw new HttpError(404, 'Icon not found');
@@ -165,6 +177,7 @@ export async function createApp(config, overrides = {}) {
       ['library', library.status()],
       ['consoles', consoles.list()],
       ['installs', installs.list()],
+      ['trophies', { revision: trophies.revision }],
     ]);
   });
 
@@ -215,6 +228,7 @@ export async function createApp(config, overrides = {}) {
       consoles.stop();
       await library.stop();
       settings.flushSync();
+      trophies.flush();
       await parser.close().catch(() => {});
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));

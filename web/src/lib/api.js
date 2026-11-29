@@ -32,6 +32,8 @@ export const api = {
   eligibility: (id) => request('GET', `/api/consoles/${id}/eligibility`),
   refreshEligibility: (id) => request('POST', `/api/consoles/${id}/eligibility/refresh`, {}),
   installs: () => request('GET', '/api/installs'),
+  trophies: () => request('GET', '/api/trophies'),
+  syncTrophies: (consoleId) => request('POST', `/api/consoles/${consoleId}/trophies/sync`, {}),
   install: (consoleId, packageIds) => request('POST', '/api/installs', { consoleId, packageIds }),
   cancelInstall: (id) => request('POST', `/api/installs/${id}/cancel`, {}),
   retryInstall: (id) => request('POST', `/api/installs/${id}/retry`, {}),
@@ -40,3 +42,4 @@ export const api = {
 };
 
 export const iconUrl = (hash) => (hash ? `/api/icons/${hash}.png` : null);
+export const trophyIconUrl = (hash) => (hash ? `/api/trophy-icons/${hash}.png` : null);

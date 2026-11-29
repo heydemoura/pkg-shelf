@@ -10,6 +10,7 @@ import { Icon } from './ui.jsx';
 export const NAV = [
   { to: '/', label: 'Library', glyph: 'library', match: (path) => path === '/' || path.startsWith('/title/') },
   { to: '/installs', label: 'Installs', glyph: 'installs', match: (path) => path.startsWith('/installs') },
+  { to: '/trophies', label: 'Trophies', glyph: 'trophies', match: (path) => path.startsWith('/trophies') },
   { to: '/consoles', label: 'Consoles', glyph: 'consoles', match: (path) => path.startsWith('/consoles') },
   { to: '/settings', label: 'Settings', glyph: 'settings', match: (path) => path.startsWith('/settings') },
 ];
@@ -173,7 +174,7 @@ export function BottomNav() {
   const { path } = useRouter();
   const summary = useInstallSummary();
   return (
-    <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-ps-surface/95 backdrop-blur border-t border-white/10 grid grid-cols-4 pb-[env(safe-area-inset-bottom)]" aria-label="Main">
+    <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-ps-surface/95 backdrop-blur border-t border-white/10 grid grid-cols-5 pb-[env(safe-area-inset-bottom)]" aria-label="Main">
       {NAV.map((item) => {
         const active = item.match(path);
         return (
