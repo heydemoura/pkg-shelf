@@ -26,7 +26,7 @@ written or changed.
 4. **Progress:** `/user/home/<user>/trophy2/nobackup/data/<NPWR>/TRPTITLE.DAT`,
    one per user and set. It is read again only when its size or date changes.
 
-A full first sync of the test console took 10 s (22 sets, 1026 trophies with
+A full first sync of the test console took 11 s (22 sets, 1026 trophies with
 pictures). Later syncs take under a second when nothing changed. A file that
 can't be read (failed checksum, unexpected layout, bad JSON) skips only
 itself. It is listed in the sync status and read again on the next sync. A
@@ -38,13 +38,29 @@ lost connection fails the whole sync.
   with grade, hidden flag, name, detail and picture) and `consoles` (per
   console: users, title → set map, per user and set the earned trophy IDs with
   unlock times, the last sync time, error and skipped files).
-- `data/trophy-icons/<sha256 prefix>.png`: pictures, stored once each (by
-  content), served at `/api/trophy-icons/<name>` with immutable caching.
+- `data/trophy-icons/<name>.png`: pictures, stored once each. The name is a
+  hash of the console's file and the saved size. Served at
+  `/api/trophy-icons/<name>` with immutable caching.
 
-The pictures are most of the storage. The console keeps them at 512×512
-(268 KiB on average, 259 MiB for the test console's 991). The UI shows them
-at 56–96 px, so scaling them to 128×128 when saving would cut that to roughly
-16 MiB. This is not done yet.
+The console keeps pictures at 512×512 (268 KiB on average). The UI shows
+them at 56–96 px, so PKG Shelf saves smaller copies:
+
+- game pictures at 256×256;
+- trophy pictures at 128×128.
+
+Each target pixel is the average of the source pixels it covers, weighted
+by alpha so transparent pixels add no colour. Colour chunks (`iCCP`, `sRGB`,
+`gAMA`, `cHRM`) are kept. Copies are RGB when every pixel is opaque.
+
+The shrinking needs no dependencies (`server/trophies/png.js`). It runs on up
+to three worker threads while the next pictures download. On the test console
+that is 23 MiB instead of 259 MiB for 991 pictures. The first sync took 11 s
+instead of 10 s, and the server's event loop never stalled more than 14 ms.
+Chromium decodes all 991 originals and all 991 copies to the same pixels as
+`png.js`.
+
+A picture that can't be decoded (interlaced, an unusual layout or damaged)
+is kept as it came. So is one whose copy would not be smaller.
 
 ## File formats
 
@@ -145,7 +161,6 @@ layout comes from KIK-Trophy, not from this console.
 ## Next steps
 
 - Verify with a user that has earned trophies.
-- Scale pictures to 128×128 when saving.
 - Sync automatically: on an interval, or when a console comes online.
 - Read `stats.dat` for progress-bar trophies.
 - PS4 via a console payload.

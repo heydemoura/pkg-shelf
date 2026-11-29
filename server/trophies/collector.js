@@ -15,10 +15,14 @@ import path from 'node:path';
 import { JsonStore } from '../store.js';
 import { FtpClient } from './ftp.js';
 import { describeSet, pickLanguage, readProgress, readUcpTable, setIdFromNpbind, ucpTableSize, userName } from './formats.js';
+import { Shrinker } from './shrinker.js';
 
 const TITLE_ID = /^[A-Z]{4}\d{5}$/;
 const SET_DIR = /^NPWR\d{5}_\d{2}$/;
 const USER_DIR = /^[0-9a-f]{8}$/;
+// The console keeps pictures at 512x512. Saved sizes, with where they show:
+const GAME_PICTURE = 256; // set covers, 80-96 px
+const TROPHY_PICTURE = 128; // trophy rows, 56 px
 
 export class TrophyCollector extends EventEmitter {
   #store;
@@ -99,6 +103,7 @@ export class TrophyCollector extends EventEmitter {
   async #run(console_) {
     const saved = this.#store.data.consoles[console_.id] ||= { syncedAt: 0, error: '', users: [], titles: {}, progress: {} };
     const ftp = new FtpClient();
+    const shrinker = new Shrinker();
     // One unreadable file skips only itself. Its size and time are not stored,
     // so the next sync reads it again. A lost connection still fails the sync.
     const skipped = [];
@@ -111,7 +116,7 @@ export class TrophyCollector extends EventEmitter {
       await ftp.connect(console_.host, console_.ftpPort || 2121);
       await this.#readUsers(ftp, console_.id, saved);
       await this.#readTitles(ftp, console_.id, saved);
-      await this.#readSets(ftp, console_.id, skip);
+      await this.#readSets(ftp, console_.id, skip, shrinker);
       await this.#readProgress(ftp, console_.id, saved, skip);
       saved.syncedAt = Date.now();
       saved.error = '';
@@ -120,7 +125,7 @@ export class TrophyCollector extends EventEmitter {
       if (!(error instanceof Error) || !('unreachable' in error)) console.error(`[trophies] ${console_.name}: ${error.stack || error}`);
     } finally {
       saved.skipped = skipped;
-      await ftp.close();
+      await Promise.all([ftp.close(), shrinker.close()]);
       this.#changed();
     }
   }
@@ -158,7 +163,7 @@ export class TrophyCollector extends EventEmitter {
   }
 
   // Set definitions (PS5): only new or changed sets are read.
-  async #readSets(ftp, consoleId, skip) {
+  async #readSets(ftp, consoleId, skip, shrinker) {
     let dirs = [];
     try {
       dirs = (await ftp.list('/user/trophy2/nobackup/conf')).filter((entry) => entry.type === 'dir' && SET_DIR.test(entry.name));
@@ -176,7 +181,7 @@ export class TrophyCollector extends EventEmitter {
     this.#progress(consoleId, { phase: 'Reading trophy lists', done: 0, total: work.length });
     for (const [setId, ucp] of work) {
       try {
-        this.#store.data.sets[setId] = await this.#readSet(ftp, setId, ucp);
+        this.#store.data.sets[setId] = await this.#readSet(ftp, setId, ucp, shrinker);
         this.#changed();
       } catch (error) {
         skip(`${setId}/TROPHY.UCP`, error);
@@ -185,7 +190,7 @@ export class TrophyCollector extends EventEmitter {
     }
   }
 
-  async #readSet(ftp, setId, ucp) {
+  async #readSet(ftp, setId, ucp, shrinker) {
     const file = `/user/trophy2/nobackup/conf/${setId}/TROPHY.UCP`;
     const head = await ftp.read(file, { length: 0x60 });
     const table = readUcpTable(await ftp.read(file, { length: ucpTableSize(head) }));
@@ -198,20 +203,36 @@ export class TrophyCollector extends EventEmitter {
     const meta = language ? JSON.parse((await part(`tropmeta_${language}.json`)).toString('utf8')) : null;
     const set = describeSet({ trophyNpCommId: setId, ...conf }, meta);
     const iconName = [`icon0_${language}.png`, `icon0_${conf.defaultLanguage}.png`, ...[...table.keys()].filter((name) => name.startsWith('icon0'))].find((name) => table.has(name));
-    set.icon = iconName ? await this.#saveIcon(await part(iconName)) : '';
-    for (const trophy of set.trophies) {
-      trophy.icon = await this.#saveIcon(await part(`trop${String(trophy.id).padStart(4, '0')}.png`));
+    // Pictures are shrunk and saved while the next ones download.
+    const saves = [];
+    const keep = (png, size, owner) => saves.push(this.#saveIcon(png, size, shrinker).then((name) => { owner.icon = name; }));
+    let failure = null;
+    try {
+      set.icon = '';
+      if (iconName) keep(await part(iconName), GAME_PICTURE, set);
+      for (const trophy of set.trophies) {
+        trophy.icon = '';
+        keep(await part(`trop${String(trophy.id).padStart(4, '0')}.png`), TROPHY_PICTURE, trophy);
+      }
+    } catch (error) {
+      failure = error;
     }
+    // Wait for every save, even after a failed download, so none fails unobserved.
+    const failedSave = (await Promise.allSettled(saves)).find((result) => result.status === 'rejected');
+    if (failure || failedSave) throw failure || failedSave.reason;
     return { ...set, language, ucpSize: ucp.size, ucpModified: ucp.modified };
   }
 
-  async #saveIcon(png) {
+  // Pictures are named after the console's file and the saved size, so one
+  // seen before is neither shrunk nor written again.
+  async #saveIcon(png, size, shrinker) {
     if (!png || png.length < 8 || png.readUInt32BE(0) !== 0x89504e47) return '';
-    const name = crypto.createHash('sha256').update(png).digest('hex').slice(0, 32);
+    const name = crypto.createHash('sha256').update(`${size}\n`).update(png).digest('hex').slice(0, 32);
     const target = path.join(this.#iconDir, `${name}.png`);
     if (!fs.existsSync(target)) {
-      const temporary = `${target}.${process.pid}.tmp`;
-      await fs.promises.writeFile(temporary, png);
+      const small = await shrinker.shrink(png, size);
+      const temporary = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      await fs.promises.writeFile(temporary, small);
       await fs.promises.rename(temporary, target);
     }
     return name;

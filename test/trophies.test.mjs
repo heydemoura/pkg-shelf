@@ -11,6 +11,7 @@ import { EventEmitter } from 'node:events';
 import { describeSet, pickLanguage, readProgress, readUcpTable, setIdFromNpbind, userName } from '../server/trophies/formats.js';
 import { FtpClient } from '../server/trophies/ftp.js';
 import { TrophyCollector } from '../server/trophies/collector.js';
+import { decodePng, encodePng } from '../server/trophies/png.js';
 
 const YEAR_ONE_US = 62135596800000000n;
 const PNG = (seed) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, seed)]);
@@ -88,7 +89,7 @@ function buildUcp(files) {
   return Buffer.concat([head, ...entries.map(([, data]) => data)]);
 }
 
-function trophySet(setId, name, trophies) {
+function trophySet(setId, name, trophies, pictures = {}) {
   const conf = { trophyNpCommId: setId, trophyDefinitionRevision: 3, platform: ['PS5'], defaultLanguage: 'ja-JP', trophies: trophies.map((t) => ({ id: String(t.id).padStart(4, '0'), grade: t.grade, hidden: Boolean(t.hidden) })) };
   const meta = (title) => ({ metadata: { titleMetadata: { name: title }, trophyMetadata: trophies.map((t) => ({ id: String(t.id).padStart(4, '0'), name: `${title} ${t.id}`, detail: `Do thing ${t.id}` })) } });
   const files = {
@@ -99,7 +100,7 @@ function trophySet(setId, name, trophies) {
     'tropmeta_en-US.json': Buffer.from(JSON.stringify(meta(name))),
   };
   for (const t of trophies) files[`trop${String(t.id).padStart(4, '0')}.png`] = PNG(10 + t.id);
-  return buildUcp(files);
+  return buildUcp({ ...files, ...pictures });
 }
 
 // A small FTP server with ftpsrv's quirks: MLSD ignores its argument, REST + RETR
@@ -327,6 +328,31 @@ test('an unreadable file skips only itself and is read again on the next sync', 
   assert.deepEqual(fixed.skipped, []);
   assert.deepEqual(fixed.progress['118e876e'].NPWR11111_00.earned, { 1: DAY });
   assert.equal(collector.snapshot().sets.NPWR33333_00.name, 'Second Quest');
+});
+
+test('pictures are saved small: 256 px for the game, 128 px for trophies', async (t) => {
+  // 512x512 like the console's, smooth like real art.
+  const picture = (seed) => {
+    const rgba = new Uint8Array(512 * 512 * 4);
+    for (let p = 0; p < 512 * 512; p++) rgba.set([(p % 512) >> 1, (p >> 10) & 0xff, seed, 255], p * 4);
+    return encodePng(512, 512, rgba);
+  };
+  const tree = consoleTree();
+  tree['/user/trophy2/nobackup/conf/NPWR11111_00/TROPHY.UCP'] = trophySet('NPWR11111_00', 'Test Quest', [{ id: 0, grade: 'P' }, { id: 1, grade: 'B' }, { id: 2, grade: 'G' }], {
+    'icon0_en-US.png': await picture(1),
+    'trop0000.png': await picture(2),
+  });
+  const ftpServer = await startFtpServer(tree);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkgshelf-trophies-'));
+  t.after(async () => { await ftpServer.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const collector = new TrophyCollector({ dataDir, consoles: fakeConsoles(ftpServer.port) });
+
+  assert.equal((await syncAndWait(collector)).error, '');
+  const set = collector.snapshot().sets.NPWR11111_00;
+  const size = async (name) => (await decodePng(fs.readFileSync(collector.iconFile(name)))).width;
+  assert.equal(await size(set.icon), 256);
+  assert.equal(await size(set.trophies[0].icon), 128);
+  assert.deepEqual(fs.readFileSync(collector.iconFile(set.trophies[1].icon)), PNG(11), 'a picture that cannot be read is kept as it is');
 });
 
 test('a console without an FTP server reports how to fix it', async (t) => {
