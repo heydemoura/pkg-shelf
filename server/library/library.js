@@ -55,6 +55,7 @@ export class Library extends EventEmitter {
   #problems = [];
   #roots = [];
   #scanPromise = null;
+  #cacheDirty = false; // the catalogue cache is only rewritten when it changed
   #rescanRequested = false;
   #timer = null;
   #stopped = false;
@@ -71,6 +72,7 @@ export class Library extends EventEmitter {
     this.#cache = new JsonStore(path.join(dataDir, 'catalog.json'), { version: CACHE_VERSION, parser: '', entries: {} });
     if (this.#cache.data.version !== CACHE_VERSION || this.#cache.data.parser !== parserInfo.commit) {
       this.#cache.data = { version: CACHE_VERSION, parser: parserInfo.commit, entries: {} };
+      this.#cacheDirty = true;
     }
     // Show the last known catalogue immediately; the first scan reconciles it.
     const roots = settings.data.libraryPaths;
@@ -144,7 +146,10 @@ export class Library extends EventEmitter {
       .finally(() => {
         this.scan = { ...this.scan, scanning: false, phase: 'idle', current: '', finishedAt: Date.now() };
         this.#scanPromise = null;
-        this.#cache.touch();
+        if (this.#cacheDirty) {
+          this.#cacheDirty = false;
+          this.#cache.touch();
+        }
         this.emit('change');
         if (this.#rescanRequested) {
           this.#rescanRequested = false;
@@ -203,7 +208,10 @@ export class Library extends EventEmitter {
     for (const [file, entry] of Object.entries(entries)) {
       if (found.has(file)) continue;
       if (entry.record && missingRoots.some((root) => isInside(root, file))) packages.set(entry.record.id, entry.record);
-      else delete entries[file];
+      else {
+        delete entries[file];
+        this.#cacheDirty = true;
+      }
     }
 
     this.#progress({ phase: 'parsing', done: 0, total: pending.length });
@@ -221,6 +229,7 @@ export class Library extends EventEmitter {
         problems.push({ path: file, error: entry.error });
       }
       entries[file] = entry;
+      this.#cacheDirty = true;
       changed = true;
       this.#progress({ done: this.scan.done + 1 });
       // Publish partial results during long first scans so the grid fills in.

@@ -413,3 +413,20 @@ test('checks that cannot reach the console back off instead of spinning', async 
   await delay(1500);
   assert.equal(fake.calls.check, 1);
 });
+
+test('a rescan that finds nothing new does not rewrite the catalogue cache', async (t) => {
+  const stack = await startStack(t, { registerConsole: false });
+  const cache = path.join(stack.config.dataDir, 'catalog.json');
+  await until('catalogue written', async () => fs.existsSync(cache));
+  const before = fs.statSync(cache).mtimeMs;
+  await delay(50);
+  await stack.api('POST', '/api/library/scan', {});
+  await until('rescan', async () => (await stack.get('/api/library')).scan.finishedAt > Date.now() - 2000);
+  await delay(600); // longer than the store's write delay
+  assert.equal(fs.statSync(cache).mtimeMs, before);
+
+  fs.rmSync(stack.built.ps4.path);
+  await stack.api('POST', '/api/library/scan', {});
+  await stack.scanned(3);
+  await until('cache rewritten after a change', async () => fs.statSync(cache).mtimeMs !== before);
+});
