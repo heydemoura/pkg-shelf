@@ -3,7 +3,7 @@ import React from 'react';
 import { useApp } from '../lib/store.jsx';
 import { trophyIconUrl } from '../lib/api.js';
 import { formatDate, plural, timeAgo } from '../lib/format.js';
-import { GRADES, GRADE_COLOR, summarize, useTrophyView } from '../lib/trophies.js';
+import { GRADES, GRADE_COLOR, summarize, useFreshTrophies, useTrophyView } from '../lib/trophies.js';
 import { DotGlyph, DotMeter, Led, SectionHeading } from './dot.jsx';
 import { Button, Chip, Icon } from './ui.jsx';
 
@@ -98,6 +98,7 @@ export function SetProgress({ set, earned, large = false }) {
 export function TitleTrophies({ setId }) {
   const { trophies } = useApp();
   const view = useTrophyView();
+  useFreshTrophies(setId ? view.consoleId : '');
   const set = trophies.sets[setId];
   if (!setId) return null;
   if (!set) {

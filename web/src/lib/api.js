@@ -33,7 +33,8 @@ export const api = {
   refreshEligibility: (id) => request('POST', `/api/consoles/${id}/eligibility/refresh`, {}),
   installs: () => request('GET', '/api/installs'),
   trophies: () => request('GET', '/api/trophies'),
-  syncTrophies: (consoleId) => request('POST', `/api/consoles/${consoleId}/trophies/sync`, {}),
+  // { auto: true }: only if one is due (automatic sync on, data over two minutes old).
+  syncTrophies: (consoleId, options = {}) => request('POST', `/api/consoles/${consoleId}/trophies/sync`, options),
   install: (consoleId, packageIds) => request('POST', '/api/installs', { consoleId, packageIds }),
   cancelInstall: (id) => request('POST', `/api/installs/${id}/cancel`, {}),
   retryInstall: (id) => request('POST', `/api/installs/${id}/retry`, {}),

@@ -9,6 +9,7 @@ import { DotGlyph, DotLoader, DotMeter, Led } from '../components/dot.jsx';
 import { Banner, Button, Chip, EmptyState, Field, Icon, IconButton, Modal, inputClass } from '../components/ui.jsx';
 import { SyncButton } from '../components/trophies.jsx';
 import { plural } from '../lib/format.js';
+import { autoSyncLabel } from '../lib/trophies.js';
 
 function StorageRow({ tag, volume, color }) {
   if (!volume || (volume.available === false)) {
@@ -37,16 +38,17 @@ function StorageRow({ tag, volume, color }) {
 }
 
 function TrophyRow({ consoleId }) {
-  const { trophies } = useApp();
+  const { trophies, settings } = useApp();
   const status = trophies.consoles[consoleId] || {};
   const sets = new Set(Object.values(status.progress || {}).flatMap((sets_) => Object.keys(sets_))).size;
+  const auto = autoSyncLabel(settings?.trophySyncMinutes);
   return (
     <div className="flex items-center gap-2.5 text-xs min-w-0">
       <DotGlyph name="trophies" cell={2} color={status.error ? '#fbbf24' : status.syncedAt ? '#7ad7ff' : '#52525b'} />
       <span className={`truncate ${status.error && !status.syncing ? 'text-amber-300' : 'text-zinc-300'}`}>
         {status.syncing ? `Syncing trophies: ${status.phase}${status.total ? ` ${status.done}/${status.total}` : ''}`
           : status.error ? `Trophy sync failed: ${status.error}`
-          : status.syncedAt ? `Trophies synced ${timeAgo(status.syncedAt)} · ${plural(sets, 'game')} · ${plural((status.users || []).length, 'user')}`
+          : status.syncedAt ? `Trophies synced ${timeAgo(status.syncedAt)} · ${plural(sets, 'game')} · ${plural((status.users || []).length, 'user')}${auto ? ` · ${auto}` : ''}`
           : 'Trophies not synced yet (needs ftpsrv on the console)'}
       </span>
     </div>

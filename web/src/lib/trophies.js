@@ -1,6 +1,23 @@
 // Trophy data helpers shared by the Trophies page and the title page.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { api } from './api.js';
 import { useApp } from './store.jsx';
+
+// For status lines: how often trophies sync on their own ('' when they don't).
+export function autoSyncLabel(minutes) {
+  if (!minutes) return '';
+  return minutes === 60 ? 'syncs every hour' : `syncs every ${minutes} min`;
+}
+
+// Opening a trophy page asks the server for a sync. The server runs one only
+// when automatic sync is on and the data is over two minutes old.
+export function useFreshTrophies(consoleId) {
+  const { consoles } = useApp();
+  const online = Boolean(consoles.find((entry) => entry.id === consoleId)?.status?.online);
+  useEffect(() => {
+    if (consoleId && online) api.syncTrophies(consoleId, { auto: true }).catch(() => {});
+  }, [consoleId, online]);
+}
 
 export const GRADES = ['platinum', 'gold', 'silver', 'bronze'];
 export const GRADE_COLOR = { platinum: '#7ad7ff', gold: '#e6b422', silver: '#c4ccd6', bronze: '#c98a55' };

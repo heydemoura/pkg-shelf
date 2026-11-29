@@ -2,7 +2,8 @@
 
 PKG Shelf can read the trophy data of every game on a console and keep it.
 The collection page is `/trophies`, each game's page gets a Trophies section,
-and each console card gets a **Sync trophies** button.
+and each console card gets a **Sync trophies** button. Syncs also run on
+their own (see [Automatic sync](#automatic-sync)).
 
 Status: works for PS5 games. PS4 games are matched to their trophy sets, but
 their trophy lists and progress can't be read yet (see [PS4](#ps4)).
@@ -27,7 +28,30 @@ written or changed.
    one per user and set. It is read again only when its size or date changes.
 
 A full first sync of the test console took 11 s (22 sets, 1026 trophies with
-pictures). Later syncs take under a second when nothing changed. A file that
+pictures). Later syncs take under a second when nothing changed.
+
+### Automatic sync
+
+Settings → Trophies → *Sync trophies automatically*: every 5, 15 (default),
+30 or 60 minutes, or *Only when I press Sync*. When it is on, the server syncs
+every console that PKG Manager reports online:
+
+- every interval, counted from the start of the last sync;
+- right after a console comes online;
+- two minutes after a failed sync, for example when ftpsrv wasn't loaded yet;
+- when someone opens the Trophies page, a game's trophy page or a title page,
+  if the last sync started more than two minutes ago (`POST
+  /api/consoles/:id/trophies/sync` with `{ "auto": true }`; the server
+  decides).
+
+Offline consoles are never contacted. Due consoles are checked every 30
+seconds, which costs nothing until one is due. The **Sync trophies** button
+always syncs.
+
+Most automatic syncs find nothing new. Those don't rewrite `trophies.json`
+(the data folder may be on flash storage) and don't make clients fetch it
+again. Only the sync time moves: clients get it from the `trophy-sync` event,
+and it is written with the next real change, or on shutdown. A file that
 can't be read (failed checksum, unexpected layout, bad JSON) skips only
 itself. It is listed in the sync status and read again on the next sync. A
 lost connection fails the whole sync.
@@ -161,6 +185,5 @@ layout comes from KIK-Trophy, not from this console.
 ## Next steps
 
 - Verify with a user that has earned trophies.
-- Sync automatically: on an interval, or when a console comes online.
 - Read `stats.dat` for progress-bar trophies.
 - PS4 via a console payload.

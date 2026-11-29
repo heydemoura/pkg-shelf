@@ -34,7 +34,8 @@ Every page and state is in [docs/screenshots](docs/screenshots).
   is always sent before its own update or DLC.
 - Installs run on the server. Close the browser and they carry on.
 - Trophy collection: every console user's PS5 trophy lists and progress, read from the
-  console's own trophy files over FTP and kept on the server. See
+  console's own trophy files over FTP and kept on the server. Syncs on its own every 15
+  minutes by default, when a console comes online and when you open a trophy page. See
   [docs/trophies.md](docs/trophies.md).
 - Works on phones.
 

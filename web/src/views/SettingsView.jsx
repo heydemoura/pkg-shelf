@@ -1,4 +1,4 @@
-// Library folders, scan schedule and credits.
+// Library folders, scan schedule, trophy sync and credits.
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { api } from '../lib/api.js';
@@ -7,6 +7,7 @@ import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
 import { Banner, Button, Icon, IconButton, Modal, inputClass } from '../components/ui.jsx';
 
 const INTERVAL_LABEL = { 0: 'Only when I press Rescan', 5: 'Every 5 minutes', 10: 'Every 10 minutes', 30: 'Every 30 minutes', 60: 'Every hour', 360: 'Every 6 hours', 1440: 'Once a day' };
+const TROPHY_INTERVAL_LABEL = { 0: 'Only when I press Sync', 5: 'Every 5 minutes', 15: 'Every 15 minutes', 30: 'Every 30 minutes', 60: 'Every hour' };
 
 // Starts in the folder typed into the path field, if there is one.
 function FolderBrowser({ start, onPick, onClose }) {
@@ -199,6 +200,28 @@ export default function SettingsView() {
               )}
             </div>
           )}
+        </div>
+      </section>
+
+      <section className="space-y-4">
+        <SectionHeading tone="zinc">Trophies</SectionHeading>
+        <div className="rounded bg-ps-card border border-white/10">
+          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-semibold text-white">Sync trophies automatically</div>
+              <div className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+                Reads every online console over FTP (<span className="font-mono">ftpsrv</span>). Also syncs when a console comes online and when you open a trophy page. Only changed files are read.
+              </div>
+            </div>
+            <select
+              value={settings.trophySyncMinutes ?? 15}
+              onChange={(event) => saveSettings({ trophySyncMinutes: Number(event.target.value) })}
+              className="bg-ps-field border border-white/10 rounded px-3 py-2 text-sm text-white cursor-pointer shrink-0"
+              aria-label="Trophy sync interval"
+            >
+              {(meta?.trophySyncIntervals || [0, 5, 15, 30, 60]).map((minutes) => <option key={minutes} value={minutes}>{TROPHY_INTERVAL_LABEL[minutes] || `Every ${minutes} minutes`}</option>)}
+            </select>
+          </div>
         </div>
       </section>
 

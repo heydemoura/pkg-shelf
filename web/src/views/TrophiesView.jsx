@@ -4,7 +4,7 @@ import { useApp } from '../lib/store.jsx';
 import { Link, useRouter, titlePath } from '../lib/router.jsx';
 import { iconUrl, trophyIconUrl } from '../lib/api.js';
 import { plural, timeAgo } from '../lib/format.js';
-import { GRADE_COLOR, summarize, useTrophyView } from '../lib/trophies.js';
+import { GRADE_COLOR, autoSyncLabel, summarize, useFreshTrophies, useTrophyView } from '../lib/trophies.js';
 import { DotGlyph, DotLoader, Led } from '../components/dot.jsx';
 import { Banner, Chip, EmptyState, Icon } from '../components/ui.jsx';
 import { SetProgress, SyncButton, TrophyList, UserPicker } from '../components/trophies.jsx';
@@ -82,10 +82,12 @@ function SetDetail({ setId, view, links }) {
 }
 
 export default function TrophiesView({ setId }) {
-  const { ready, consoles, trophies } = useApp();
+  const { ready, consoles, trophies, settings } = useApp();
   const view = useTrophyView();
   const links = useSetTitles(view.entry);
   const console_ = consoles.find((entry) => entry.id === view.consoleId);
+  const auto = autoSyncLabel(settings?.trophySyncMinutes);
+  useFreshTrophies(view.consoleId);
 
   const rows = useMemo(() => Object.keys(view.progress)
     .filter((id) => view.sets[id])
@@ -132,7 +134,7 @@ export default function TrophiesView({ setId }) {
           <UserPicker view={view} />
           <span className="flex items-center gap-2 text-xs text-zinc-400">
             <Led tone={console_?.status?.online ? 'online' : 'offline'} />
-            {console_?.name}{status.syncedAt ? ` · synced ${timeAgo(status.syncedAt)}` : ''}
+            {console_?.name}{status.syncedAt ? ` · synced ${timeAgo(status.syncedAt)}` : ''}{auto ? ` · ${auto}` : ''}
           </span>
           {view.consoleId && <SyncButton consoleId={view.consoleId} />}
         </div>
@@ -160,7 +162,7 @@ export default function TrophiesView({ setId }) {
           </div>
         ) : (
           <EmptyState glyph="trophies" title="No trophies synced yet" action={view.consoleId && <SyncButton consoleId={view.consoleId} size="md" className="!bg-blue-600 hover:!bg-blue-500 !border-blue-400/30" />}>
-            PKG Shelf reads trophies from {console_?.name || 'the console'} through its FTP server. Load <span className="font-mono text-zinc-300">ftpsrv</span> on the console (port 2121), then sync.
+            PKG Shelf reads trophies from {console_?.name || 'the console'} through its FTP server. Load <span className="font-mono text-zinc-300">ftpsrv</span> on the console (port 2121), then sync.{auto ? ' After that, trophies sync on their own.' : ''}
           </EmptyState>
         )
       ) : rows.length === 0 ? (

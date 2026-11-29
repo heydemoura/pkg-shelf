@@ -108,7 +108,9 @@ function trophySet(setId, name, trophies, pictures = {}) {
 async function startFtpServer(tree) {
   const reads = [];
   const times = {};
+  const stats = { connections: 0 };
   const server = net.createServer((control) => {
+    stats.connections++;
     let cwd = '/';
     let rest = 0;
     let passive = null;
@@ -194,7 +196,7 @@ async function startFtpServer(tree) {
     control.on('error', () => {});
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  return { port: server.address().port, reads, tree, times, close: () => new Promise((done) => { server.close(done); server.closeAllConnections?.(); }) };
+  return { port: server.address().port, reads, tree, times, stats, close: () => new Promise((done) => { server.close(done); server.closeAllConnections?.(); }) };
 }
 
 const DAY = Date.UTC(2026, 10, 20, 18, 30);
@@ -211,8 +213,8 @@ function consoleTree() {
   };
 }
 
-function fakeConsoles(port) {
-  const entry = { id: 'c1', name: 'Test PS5', host: '127.0.0.1', port: 8844, ftpPort: port };
+function fakeConsoles(port, { online = true } = {}) {
+  const entry = { id: 'c1', name: 'Test PS5', host: '127.0.0.1', port: 8844, ftpPort: port, status: { online } };
   return Object.assign(new EventEmitter(), { list: () => [entry], get: () => entry, has: (id) => id === 'c1', entry });
 }
 
@@ -353,6 +355,91 @@ test('pictures are saved small: 256 px for the game, 128 px for trophies', async
   assert.equal(await size(set.icon), 256);
   assert.equal(await size(set.trophies[0].icon), 128);
   assert.deepEqual(fs.readFileSync(collector.iconFile(set.trophies[1].icon)), PNG(11), 'a picture that cannot be read is kept as it is');
+});
+
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+async function until(what, check, timeout = 4000) {
+  for (const start = Date.now(); Date.now() - start < timeout; await wait(10)) if (check()) return;
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+test('automatic sync: online consoles only, right after one comes online, then every interval', async (t) => {
+  const ftpServer = await startFtpServer(consoleTree());
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkgshelf-trophies-'));
+  const consoles = fakeConsoles(ftpServer.port, { online: false });
+  const collector = new TrophyCollector({ dataDir, consoles, autoCheckMs: 10 });
+  t.after(async () => { collector.stop(); await ftpServer.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const starts = [];
+  collector.on('progress', (status) => { if (status.syncing && status.phase === 'Connecting') starts.push(Date.now()); });
+
+  collector.setAutoSync(0.005); // every 300 ms
+  assert.equal(collector.autoMinutes, 0.005);
+  await wait(120);
+  assert.deepEqual([starts.length, ftpServer.stats.connections], [0, 0], 'an offline console is left alone');
+
+  consoles.entry.status = { online: true };
+  await until('the first automatic sync', () => collector.status('c1').syncedAt > 0);
+  await until('the second automatic sync', () => starts.length >= 2);
+  const gap = starts[1] - starts[0];
+  assert.ok(gap >= 280 && gap < 2000, `syncs ${gap} ms apart, expected about 300`);
+
+  collector.stop();
+  await until('syncs to finish', () => !collector.status('c1').syncing);
+  const count = starts.length;
+  await wait(450);
+  assert.equal(starts.length, count, 'stop() ends automatic sync');
+});
+
+test('a sync that finds nothing new neither rewrites the file nor announces a change', async (t) => {
+  const ftpServer = await startFtpServer(consoleTree());
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkgshelf-trophies-'));
+  t.after(async () => { await ftpServer.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const collector = new TrophyCollector({ dataDir, consoles: fakeConsoles(ftpServer.port) });
+  const file = path.join(dataDir, 'trophies.json');
+
+  const savedSyncTime = () => {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')).consoles.c1.syncedAt; } catch { return 0; }
+  };
+  const first = await syncAndWait(collector);
+  await until('the first sync to be written', () => savedSyncTime() === first.syncedAt);
+  const revision = collector.revision;
+  let changes = 0;
+  collector.on('change', () => changes++);
+
+  // A rewrite would carry the second sync's time; give one time to land.
+  const again = await syncAndWait(collector);
+  assert.ok(again.syncedAt > first.syncedAt);
+  await wait(1000);
+  assert.deepEqual([collector.revision, changes, savedSyncTime()], [revision, 0, first.syncedAt]);
+
+  collector.flush(); // shutdown keeps the newer sync time
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).consoles.c1.syncedAt, again.syncedAt);
+
+  // A real change is written and announced again.
+  ftpServer.tree['/user/home/118e876e/trophy2/nobackup/data/NPWR11111_00/TRPTITLE.DAT'] = buildProgress('NPWR11111_00', [{ id: 0 }, { id: 1, earnedAt: DAY }, { id: 2, earnedAt: DAY + 1000 }]);
+  ftpServer.times['/user/home/118e876e/trophy2/nobackup/data/NPWR11111_00/TRPTITLE.DAT'] = '20261129120000';
+  await syncAndWait(collector);
+  assert.deepEqual([collector.revision, changes], [revision + 1, 1]);
+});
+
+test('opening a trophy page syncs only when automatic sync is on and the data is over two minutes old', async (t) => {
+  const ftpServer = await startFtpServer(consoleTree());
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkgshelf-trophies-'));
+  const consoles = fakeConsoles(ftpServer.port);
+  const collector = new TrophyCollector({ dataDir, consoles, autoCheckMs: 60_000 });
+  t.after(async () => { collector.stop(); await ftpServer.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+
+  assert.equal(collector.sync('c1', { auto: true }).syncing, false, 'automatic sync is off');
+  collector.setAutoSync(15);
+  consoles.entry.status = { online: false };
+  assert.equal(collector.sync('c1', { auto: true }).syncing, false, 'the console is offline');
+  consoles.entry.status = { online: true };
+  assert.equal(collector.sync('c1', { auto: true }).syncing, true, 'never synced');
+  await until('the sync', () => !collector.status('c1').syncing);
+  assert.equal(collector.sync('c1', { auto: true }).syncing, false, 'synced moments ago');
+  assert.equal(collector.sync('c1').syncing, true, 'the Sync button always syncs');
+  await until('the sync', () => !collector.status('c1').syncing);
+  assert.equal(ftpServer.stats.connections, 2);
 });
 
 test('a console without an FTP server reports how to fix it', async (t) => {

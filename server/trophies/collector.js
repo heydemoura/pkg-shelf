@@ -23,17 +23,28 @@ const USER_DIR = /^[0-9a-f]{8}$/;
 // The console keeps pictures at 512x512. Saved sizes, with where they show:
 const GAME_PICTURE = 256; // set covers, 80-96 px
 const TROPHY_PICTURE = 128; // trophy rows, 56 px
+// Automatic sync (see setAutoSync).
+const AUTO_CHECK_MS = 30_000; // how often to look for consoles that are due
+const RETRY_MS = 2 * 60_000; // after a failed sync, e.g. ftpsrv not loaded yet
+const VIEW_MIN_AGE_MS = 2 * 60_000; // opening a trophy page syncs data older than this
 
 export class TrophyCollector extends EventEmitter {
   #store;
   #iconDir;
   #consoles;
   #syncs = new Map(); // consoleId -> live status
+  #startedAt = new Map(); // consoleId -> when its last sync started
+  #wasOnline = new Map(); // consoleId -> online at the last check
+  #autoMinutes = 0;
+  #autoTimer = null;
+  #autoCheckMs;
+  #unsavedTimes = false; // sync times newer than the file (see #run)
   revision = 1;
 
-  constructor({ dataDir, consoles }) {
+  constructor({ dataDir, consoles, autoCheckMs = AUTO_CHECK_MS }) {
     super();
     this.#consoles = consoles;
+    this.#autoCheckMs = autoCheckMs;
     this.#iconDir = path.join(dataDir, 'trophy-icons');
     fs.mkdirSync(this.#iconDir, { recursive: true });
     this.#store = new JsonStore(path.join(dataDir, 'trophies.json'), { sets: {}, consoles: {} });
@@ -75,6 +86,7 @@ export class TrophyCollector extends EventEmitter {
 
   #changed() {
     this.revision++;
+    this.#unsavedTimes = false;
     this.#store.touch();
     this.emit('change');
   }
@@ -86,10 +98,17 @@ export class TrophyCollector extends EventEmitter {
     this.emit('progress', this.status(consoleId));
   }
 
-  // Starts a sync unless one is running; resolves when it has started.
-  sync(consoleId) {
+  // Starts a sync unless one is running, and returns the status.
+  // `auto`: a request made for the user (a trophy page was opened). It is
+  // skipped when automatic sync is off, the console is offline, or the last
+  // sync started less than two minutes ago.
+  sync(consoleId, { auto = false } = {}) {
     const console_ = this.#consoles.get(consoleId);
+    if (auto && !(this.#autoMinutes > 0 && console_.status?.online && Date.now() - (this.#startedAt.get(consoleId) || 0) >= VIEW_MIN_AGE_MS)) {
+      return this.status(consoleId);
+    }
     if (!this.#syncs.has(consoleId)) {
+      this.#startedAt.set(consoleId, Date.now());
       this.#syncs.set(consoleId, { phase: 'Connecting', done: 0, total: 0 });
       this.emit('progress', this.status(consoleId));
       void this.#run(console_).finally(() => {
@@ -100,8 +119,54 @@ export class TrophyCollector extends EventEmitter {
     return this.status(consoleId);
   }
 
+  // Syncs every online console every `minutes` (0 turns automatic sync off),
+  // right after a console comes online, and two minutes after a failed sync.
+  // The checks are cheap: no console is contacted unless it is due.
+  setAutoSync(minutes) {
+    this.#autoMinutes = minutes > 0 ? minutes : 0;
+    if (!this.#autoMinutes) {
+      this.stop();
+      return;
+    }
+    if (this.#autoTimer) return;
+    this.#autoTimer = setInterval(() => this.#autoCheck(), this.#autoCheckMs);
+    this.#autoTimer.unref();
+  }
+
+  get autoMinutes() {
+    return this.#autoMinutes;
+  }
+
+  stop() {
+    clearInterval(this.#autoTimer);
+    this.#autoTimer = null;
+  }
+
+  #autoCheck() {
+    const now = Date.now();
+    const every = this.#autoMinutes * 60_000;
+    for (const entry of this.#consoles.list()) {
+      const online = Boolean(entry.status?.online);
+      const cameOnline = online && this.#wasOnline.get(entry.id) === false;
+      this.#wasOnline.set(entry.id, online);
+      if (!online || this.#syncs.has(entry.id)) continue;
+      const wait = this.#store.data.consoles[entry.id]?.error ? Math.min(RETRY_MS, every) : every;
+      if (!cameOnline && now - (this.#startedAt.get(entry.id) || 0) < wait) continue;
+      try {
+        this.sync(entry.id);
+      } catch (error) {
+        // A timer must never take the server down (e.g. a console removed meanwhile).
+        console.error(`[trophies] automatic sync of ${entry.name}: ${error.message}`);
+      }
+    }
+  }
+
   async #run(console_) {
     const saved = this.#store.data.consoles[console_.id] ||= { syncedAt: 0, error: '', users: [], titles: {}, progress: {} };
+    // Most automatic syncs find nothing new. Those must not rewrite the file
+    // (the data folder may be on flash) or make every client fetch it again:
+    // only syncedAt moves, and clients get it from the 'progress' event.
+    const before = consoleFingerprint(saved);
     const ftp = new FtpClient();
     const shrinker = new Shrinker();
     // One unreadable file skips only itself. Its size and time are not stored,
@@ -126,7 +191,8 @@ export class TrophyCollector extends EventEmitter {
     } finally {
       saved.skipped = skipped;
       await Promise.all([ftp.close(), shrinker.close()]);
-      this.#changed();
+      if (consoleFingerprint(saved) !== before) this.#changed();
+      else this.#unsavedTimes = true; // written with the next change, or by flush()
     }
   }
 
@@ -275,6 +341,15 @@ export class TrophyCollector extends EventEmitter {
   }
 
   flush() {
+    if (this.#unsavedTimes) {
+      this.#unsavedTimes = false;
+      this.#store.touch();
+    }
     this.#store.flushSync();
   }
+}
+
+// What a sync can change for a console, apart from when it last synced.
+function consoleFingerprint(saved) {
+  return JSON.stringify([saved.users, saved.titles, saved.progress, saved.error, saved.skipped || []]);
 }
