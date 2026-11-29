@@ -105,6 +105,11 @@ export class InstallManager extends EventEmitter {
     return new Set(this.#jobs.map((job) => job.icon).filter(Boolean));
   }
 
+  // How many of a console's jobs are queued or running.
+  pending(consoleId) {
+    return this.#jobs.filter((job) => job.consoleId === consoleId && PENDING.has(job.state)).length;
+  }
+
   // Structural change (jobs added, removed or moved to another state): persist
   // and publish the whole list.
   #changed() {
@@ -281,8 +286,16 @@ export class InstallManager extends EventEmitter {
     this.#changed();
   }
 
+  // Set by the app: true while a console must not start installs (it is
+  // uninstalling a game). Queued jobs wait; call resume() afterwards.
+  hold = () => false;
+
+  resume(consoleId) {
+    this.#pump(consoleId);
+  }
+
   #pump(consoleId) {
-    if (this.#stopped || this.#stopping || this.#running.has(consoleId)) return;
+    if (this.#stopped || this.#stopping || this.#running.has(consoleId) || this.hold(consoleId)) return;
     const job = this.#jobs.filter((entry) => entry.consoleId === consoleId && entry.state === 'queued').sort((a, b) => a.order - b.order)[0];
     if (!job) return;
     if (!this.#consoles.has(consoleId)) {

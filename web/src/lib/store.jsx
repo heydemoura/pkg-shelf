@@ -21,6 +21,7 @@ export function AppProvider({ children }) {
   const [consoles, setConsoles] = useState([]);
   const [installs, setInstalls] = useState([]);
   const [trophies, setTrophies] = useState({ revision: 0, sets: {}, consoles: {} });
+  const [uninstalls, setUninstalls] = useState([]);
   const [eligibility, setEligibility] = useState(null);
   const [targetId, setTargetIdState] = useState(() => localStorage.getItem(TARGET_KEY) || '');
   const [toasts, setToasts] = useState([]);
@@ -50,11 +51,12 @@ export function AppProvider({ children }) {
   }, []);
 
   const loadAll = useCallback(async () => {
-    const [metaData, settingsData, consoleData, installData] = await Promise.all([api.meta(), api.settings(), api.consoles(), api.installs()]);
+    const [metaData, settingsData, consoleData, installData, uninstallData] = await Promise.all([api.meta(), api.settings(), api.consoles(), api.installs(), api.uninstalls()]);
     setMeta(metaData);
     setSettings(settingsData);
     setConsoles(consoleData);
     setInstalls(installData.jobs);
+    setUninstalls(uninstallData);
     await loadLibrary();
     setTrophies(await api.trophies());
   }, [loadLibrary]);
@@ -98,6 +100,17 @@ export function AppProvider({ children }) {
     setInstalls(jobs);
   }, [toast]);
 
+  const seenUninstalls = useRef(new Map());
+  const applyUninstalls = useCallback((jobs) => {
+    for (const job of jobs) {
+      const before = seenUninstalls.current.get(job.id);
+      if (before === 'running' && job.state === 'completed') toast(`${job.title_name} uninstalled from ${job.console_name}`, 'success');
+      else if (before === 'running' && job.state === 'failed') toast(`${job.title_name}: ${job.error}`, 'error');
+      seenUninstalls.current.set(job.id, job.state);
+    }
+    setUninstalls(jobs);
+  }, [toast]);
+
   useEffect(() => {
     let source = null;
     let closed = false;
@@ -128,6 +141,7 @@ export function AppProvider({ children }) {
       });
       source.addEventListener('consoles', (event) => setConsoles(JSON.parse(event.data)));
       source.addEventListener('installs', (event) => applyInstalls(JSON.parse(event.data)));
+      source.addEventListener('uninstalls', (event) => applyUninstalls(JSON.parse(event.data)));
       source.addEventListener('trophies', () => { api.trophies().then(setTrophies).catch(() => {}); });
       source.addEventListener('trophy-sync', (event) => {
         const status = JSON.parse(event.data);
@@ -153,7 +167,7 @@ export function AppProvider({ children }) {
       clearTimeout(eligibilityTimer.current);
       source?.close();
     };
-  }, [loadAll, loadLibrary, loadEligibility, applyInstalls]);
+  }, [loadAll, loadLibrary, loadEligibility, applyInstalls, applyUninstalls]);
 
   // A console coming back online gets fresh eligibility data shortly after.
   const targetOnline = Boolean(target?.status?.online);
@@ -220,6 +234,11 @@ export function AppProvider({ children }) {
       api.installs().then((data) => setInstalls(data.jobs)).catch(() => {});
       return result;
     }),
+    uninstall: (consoleId, titleId) => guard(async () => {
+      const job = await api.uninstall(consoleId, titleId);
+      setUninstalls((list) => [job, ...list.filter((entry) => entry.id !== job.id)]);
+      return job;
+    }, 'Uninstall'),
     cancelInstall: (id) => guard(() => api.cancelInstall(id)),
     retryInstall: (id) => guard(() => api.retryInstall(id)),
     removeInstall: (id) => guard(async () => {
@@ -235,12 +254,12 @@ export function AppProvider({ children }) {
   const pendingInstalls = useMemo(() => installs.filter((job) => PENDING_STATES.has(job.state)), [installs]);
 
   const value = useMemo(() => ({
-    ready, connected, meta, settings, library, consoles, installs, pendingInstalls, trophies,
+    ready, connected, meta, settings, library, consoles, installs, pendingInstalls, trophies, uninstalls,
     target, setTargetId,
     eligibility: target && eligibility?.consoleId === target.id ? eligibility : null,
     toasts, toast,
     ...actions,
-  }), [ready, connected, meta, settings, library, consoles, installs, pendingInstalls, trophies, target, setTargetId, eligibility, toasts, toast, actions]);
+  }), [ready, connected, meta, settings, library, consoles, installs, pendingInstalls, trophies, uninstalls, target, setTargetId, eligibility, toasts, toast, actions]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

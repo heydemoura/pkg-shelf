@@ -51,10 +51,10 @@ function seedFor(catalogue, wanted) {
 async function startConsole(preset, catalogue, options) {
   const base = { name: preset.name, storage: preset.storage, ...seedFor(catalogue, preset.installed || []), log: false, ...options };
   try {
-    return await startMockConsole({ ...base, host: preset.host, port: 8844, wsPort: 18842 });
+    return await startMockConsole({ ...base, host: preset.host, port: 8844, wsPort: 18842, loaderPort: 9021 });
   } catch (error) {
     if (!['EADDRNOTAVAIL', 'EADDRINUSE', 'EACCES'].includes(error.code)) throw error;
-    return startMockConsole({ ...base, host: '127.0.0.1', port: 0, wsPort: 0 });
+    return startMockConsole({ ...base, host: '127.0.0.1', port: 0, wsPort: 0, loaderPort: 0 });
   }
 }
 
@@ -91,8 +91,8 @@ export async function startDemo({
 
   const registered = {};
   if (registerConsoles && app.consoles.list().length === 0) {
-    registered.pro = app.consoles.create({ name: PRESETS.pro.name, host: pro.host, port: pro.port });
-    registered.slim = app.consoles.create({ name: PRESETS.slim.name, host: slim.host, port: slim.port });
+    registered.pro = app.consoles.create({ name: PRESETS.pro.name, host: pro.host, port: pro.port, loaderPort: pro.loaderPort });
+    registered.slim = app.consoles.create({ name: PRESETS.slim.name, host: slim.host, port: slim.port, loaderPort: slim.loaderPort });
     registered.office = app.consoles.create({ name: PRESETS.office.name, host: PRESETS.office.host, port: 8844 });
   }
 

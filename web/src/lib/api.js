@@ -36,6 +36,8 @@ export const api = {
   // { auto: true }: only if one is due (automatic sync on, data over two minutes old).
   syncTrophies: (consoleId, options = {}) => request('POST', `/api/consoles/${consoleId}/trophies/sync`, options),
   install: (consoleId, packageIds) => request('POST', '/api/installs', { consoleId, packageIds }),
+  uninstalls: () => request('GET', '/api/uninstalls'),
+  uninstall: (consoleId, titleId) => request('POST', `/api/consoles/${consoleId}/uninstall`, { titleId }),
   cancelInstall: (id) => request('POST', `/api/installs/${id}/cancel`, {}),
   retryInstall: (id) => request('POST', `/api/installs/${id}/retry`, {}),
   removeInstall: (id) => request('DELETE', `/api/installs/${id}`),
