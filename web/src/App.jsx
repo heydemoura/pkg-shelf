@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppProvider, useApp } from './lib/store.jsx';
 import { RouterProvider, useRouter } from './lib/router.jsx';
 import { BottomNav, Footer, Header } from './components/layout.jsx';
@@ -29,6 +29,12 @@ function Screen() {
 
 function Shell() {
   const { toasts, connected, ready, pendingInstalls } = useApp();
+  // The installed app can open from its cache while the server is out of reach.
+  const [slowStart, setSlowStart] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlowStart(true), 5000);
+    return () => clearTimeout(timer);
+  }, []);
 
   // Mirror install progress in the tab title, like PKG Manager does.
   useEffect(() => {
@@ -41,9 +47,9 @@ function Shell() {
   return (
     <div className="min-h-dvh flex flex-col">
       <Header />
-      {ready && !connected && (
+      {!connected && (ready || slowStart) && (
         <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-200 text-xs sm:text-sm px-4 py-2 text-center">
-          Connection to PKG Shelf lost. Reconnecting…
+          {ready ? 'Connection to PKG Shelf lost. Reconnecting…' : 'Can\'t reach the PKG Shelf server. Check that you are on your home network. Retrying…'}
         </div>
       )}
       <main className="flex-1 w-full max-w-[1500px] mx-auto px-3 sm:px-6 py-5 sm:py-6">

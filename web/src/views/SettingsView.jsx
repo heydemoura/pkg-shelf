@@ -5,6 +5,7 @@ import { api } from '../lib/api.js';
 import { plural, timeAgo } from '../lib/format.js';
 import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
 import { Banner, Button, Icon, IconButton, Modal, inputClass } from '../components/ui.jsx';
+import { useInstall } from '../lib/install.js';
 
 const INTERVAL_LABEL = { 0: 'Only when I press Rescan', 5: 'Every 5 minutes', 10: 'Every 10 minutes', 30: 'Every 30 minutes', 60: 'Every hour', 360: 'Every 6 hours', 1440: 'Once a day' };
 const TROPHY_INTERVAL_LABEL = { 0: 'Only when I press Sync', 5: 'Every 5 minutes', 15: 'Every 15 minutes', 30: 'Every 30 minutes', 60: 'Every hour' };
@@ -74,6 +75,34 @@ function FolderBrowser({ start, onPick, onClose }) {
         </p>
       )}
     </Modal>
+  );
+}
+
+// Installing PKG Shelf on this device as an app (see lib/install.js).
+function InstallApp() {
+  const install = useInstall();
+  const { toast } = useApp();
+  const action = install.installed ? (
+    <span className="flex items-center gap-2 text-sm text-emerald-300 shrink-0"><Led tone="online" />Installed on this device</span>
+  ) : install.canPrompt ? (
+    <Button tone="primary" icon="download" className="shrink-0 font-bold" onClick={async () => { if (await install.prompt()) toast('PKG Shelf installed', 'success'); }}>Install PKG Shelf</Button>
+  ) : null;
+  const hint = install.installed ? 'Opens from its icon in its own window.'
+    : install.canPrompt ? 'Adds PKG Shelf to your home screen or app list. It opens in its own window.'
+    : install.ios ? 'In Safari, tap Share, then "Add to Home Screen".'
+    : !install.secure ? 'Your browser offers this only on a secure address: open PKG Shelf from an https:// address (for example through a reverse proxy on your network).'
+    : 'Use your browser\'s menu: "Install app" or "Add to Home screen".';
+  return (
+    <section className="space-y-4">
+      <SectionHeading tone="zinc">App</SectionHeading>
+      <div className="rounded bg-ps-card border border-white/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-white">Install PKG Shelf on this device</div>
+          <div className="text-xs text-zinc-500 mt-0.5 leading-relaxed">{hint}</div>
+        </div>
+        {action}
+      </div>
+    </section>
   );
 }
 
@@ -224,6 +253,8 @@ export default function SettingsView() {
           </div>
         </div>
       </section>
+
+      <InstallApp />
 
       {meta && (
         <section className="space-y-4">

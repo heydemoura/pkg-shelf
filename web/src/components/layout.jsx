@@ -131,7 +131,7 @@ export function Header() {
   const { path } = useRouter();
   const summary = useInstallSummary();
   return (
-    <header className="border-b border-white/10 bg-ps-surface px-4 py-3 sm:px-6 sticky top-0 z-30">
+    <header className="border-b border-white/10 bg-ps-surface px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sticky top-0 z-30">
       <div className="w-full flex items-center justify-between gap-4">
         <Link to="/" className="flex items-center gap-3 shrink-0 rounded">
           <div className="w-10 h-10 rounded bg-[#0095ff] flex items-center justify-center border border-white/20 shrink-0">
