@@ -1,0 +1,224 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Base look: PKG Manager (near-black page, slate cards, 2px corners, crisp white
+ * focus frame). On top of it: a dot-matrix layer - LED display type, dot grids,
+ * dotted meters and status lamps.
+ */
+
+:root {
+  color-scheme: dark;
+  --led: #0095ff;
+  --led-dim: rgba(255, 255, 255, 0.1);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: #0a0a0f;
+  color: #ffffff;
+  font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior-y: none;
+}
+
+/* Faint LED panel behind every page, fading out towards the bottom. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.055) 1px, transparent 1.4px);
+  background-size: 12px 12px;
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.25) 70%, transparent);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.25) 70%, transparent);
+}
+
+button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* ---- dot-matrix type ------------------------------------------------------ */
+.font-dot {
+  font-family: "Doto Variable", "JetBrains Mono Variable", ui-monospace, monospace;
+  font-variation-settings: "ROND" 100;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  font-feature-settings: "tnum" 1;
+  /* Thickens the dots so the face stays readable at label sizes. */
+  -webkit-text-stroke: 0.6px currentColor;
+}
+
+/* Section label: dot type followed by a dotted leader. */
+.dot-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.dot-heading::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 4px;
+  min-width: 1rem;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.16) 1px, transparent 1.3px);
+  background-size: 6px 4px;
+  background-position: left center;
+}
+
+.dot-grid {
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.07) 1px, transparent 1.4px);
+  background-size: 8px 8px;
+}
+
+/* ---- LED lamps ------------------------------------------------------------ */
+.led {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: currentColor;
+  box-shadow: 0 0 6px 0 currentColor;
+  flex-shrink: 0;
+}
+.led-off {
+  box-shadow: none;
+  opacity: 0.35;
+}
+
+/* ---- dot meter (progress / storage) ---------------------------------------- */
+.dot-meter {
+  --pitch: 8px;
+  --dot: 2.6px;
+  position: relative;
+  height: calc(var(--pitch) * var(--rows, 1));
+  background-image: radial-gradient(circle, var(--led-dim) var(--dot), transparent calc(var(--dot) + 0.6px));
+  background-size: var(--pitch) var(--pitch);
+  background-position: 0 0;
+}
+.dot-meter > .dot-meter-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background-image: radial-gradient(circle, var(--led) var(--dot), transparent calc(var(--dot) + 0.6px));
+  background-size: var(--pitch) var(--pitch);
+  filter: drop-shadow(0 0 3px var(--led));
+  transition: width 300ms linear;
+}
+.dot-meter > .dot-meter-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--pitch);
+  background-image: radial-gradient(circle, #ffffff var(--dot), transparent calc(var(--dot) + 0.6px));
+  background-size: var(--pitch) var(--pitch);
+  animation: led-pulse 1s ease-in-out infinite;
+  transition: left 300ms linear;
+}
+/* Indeterminate: lit dots march along the meter. */
+.dot-meter-indeterminate {
+  background-image:
+    radial-gradient(circle, var(--led) var(--dot), transparent calc(var(--dot) + 0.6px)),
+    radial-gradient(circle, var(--led-dim) var(--dot), transparent calc(var(--dot) + 0.6px));
+  background-size: calc(var(--pitch) * 4) var(--pitch), var(--pitch) var(--pitch);
+  animation: dot-march 600ms steps(4) infinite;
+}
+@keyframes dot-march {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: calc(var(--pitch) * 4) 0, 0 0; }
+}
+@keyframes led-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* 3x3 matrix loader. */
+.dot-loader {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 22%;
+  width: 1.5rem;
+  height: 1.5rem;
+}
+.dot-loader > i {
+  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0.18;
+  animation: dot-chase 1.05s linear infinite;
+}
+.dot-loader > i:nth-child(1) { animation-delay: 0s; }
+.dot-loader > i:nth-child(2) { animation-delay: 0.13s; }
+.dot-loader > i:nth-child(3) { animation-delay: 0.26s; }
+.dot-loader > i:nth-child(6) { animation-delay: 0.39s; }
+.dot-loader > i:nth-child(9) { animation-delay: 0.52s; }
+.dot-loader > i:nth-child(8) { animation-delay: 0.65s; }
+.dot-loader > i:nth-child(7) { animation-delay: 0.78s; }
+.dot-loader > i:nth-child(4) { animation-delay: 0.91s; }
+.dot-loader > i:nth-child(5) { animation: none; opacity: 0.5; }
+@keyframes dot-chase {
+  0%, 100% { opacity: 0.18; }
+  30% { opacity: 1; }
+}
+
+/* ---- PKG Manager carry-overs ----------------------------------------------- */
+/* Card dimmed when everything in it is already on the console. */
+.card-darked-out {
+  opacity: 0.45;
+  background-color: #0e0f17 !important;
+  border-color: rgba(255, 255, 255, 0.05) !important;
+}
+.card-darked-out:hover,
+.card-darked-out:focus-visible {
+  opacity: 0.9;
+}
+
+/* Focus frame: crisp white border, no blur. */
+.ps5-focus-item {
+  position: relative;
+  outline: none !important;
+}
+.ps5-focus-item::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border: 2px solid #ffffff;
+  border-radius: 3px;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 30;
+}
+@media (hover: hover) {
+  .ps5-focus-item:not(:disabled):hover::after { opacity: 1; }
+  .ps5-focus-item:not(:disabled):hover { z-index: 25; }
+}
+.ps5-focus-item:not(:disabled):focus-visible::after { opacity: 1; }
+.ps5-focus-item:not(:disabled):focus-visible { z-index: 25; }
+.ps5-focus-item:disabled::after { display: none; }
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 0;
+}
+.ps5-focus-item:focus-visible { outline: none; }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #12131a; }
+::-webkit-scrollbar-thumb { background: #2a2b36; border-radius: 2px; }
+::-webkit-scrollbar-thumb:hover { background: #4a4b56; }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+}

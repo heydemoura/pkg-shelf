@@ -1,0 +1,366 @@
+// One title: cover, metadata read from the package, and every package the library
+// holds for it (base, updates, DLC) with install actions for the target console.
+// Structure follows PKG Manager's title detail view.
+import React, { useMemo } from 'react';
+import { useApp } from '../lib/store.jsx';
+import { Link, useRouter } from '../lib/router.jsx';
+import { canQueue, disabledLabel, groupTitles, isQueued, PENDING_STATES } from '../lib/titles.js';
+import { formatBytes, formatDate, formatVersion, plural, sdkHex, isOutdated, tooOldText } from '../lib/format.js';
+import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
+import { Banner, Button, Chip, Cover, EmptyState, Icon, PlatformBadge } from '../components/ui.jsx';
+import { consoleTone } from '../components/layout.jsx';
+
+const CATEGORY_HINT = { gd: 'game', gp: 'patch', ac: 'additional content', al: 'additional license', bd: 'disc game', gc: 'game content', wt: 'web app', gda: 'system app', gdc: 'non-game app' };
+const CONTAINER_LABEL = { CNT: 'CNT (PS4 layout)', FIH: 'FIH (PS5 layout)', LIH: 'LIH (PS5 patch layout)', MPKG: 'PS5MPKG1 (multi-part)' };
+
+// USB extended storage takes PS4 titles only (PKG Manager: utils/installStorage.js).
+function maxFree(storage, platform) {
+  if (!storage) return null;
+  let free = storage.internal?.free ?? storage.free ?? 0;
+  if (storage.nvme?.available) free = Math.max(free, storage.nvme.free ?? 0);
+  if (platform === 'PS4' && storage.usb?.available) free = Math.max(free, storage.usb.free ?? 0);
+  return free;
+}
+
+function useInstallActions() {
+  const { target, installs, install } = useApp();
+  const online = Boolean(target?.status?.online);
+  const busy = target ? installs.some((job) => job.consoleId === target.id && PENDING_STATES.has(job.state)) : false;
+  const verb = busy ? 'Queue' : 'Install';
+
+  // What the button for one package should say and whether it can be pressed.
+  const describe = (pkg, noun) => {
+    if (!target) return { disabled: true, label: 'No Console' };
+    if (isQueued(pkg, installs, target.id)) return { disabled: true, label: 'Queued', queued: true };
+    if (!online) return { disabled: true, label: 'Console Offline' };
+    if (isOutdated(target)) return { disabled: true, label: 'Update PKG Manager', outdated: true };
+    const free = maxFree(target.status.storage, pkg.platform);
+    if (free !== null && free < (pkg.total_pkg_size || pkg.file_size)) return { disabled: true, label: 'No Space', reason: `Needs ${formatBytes(pkg.total_pkg_size || pkg.file_size)}, ${formatBytes(free)} free` };
+    if (canQueue(pkg, installs, target.id)) return { disabled: false, label: `${verb} ${noun}` };
+    return { disabled: true, label: disabledLabel(pkg), reason: pkg.install_disabled_reason };
+  };
+  const run = (packages) => target && install(target.id, packages);
+  return { target, online, busy, verb, describe, run };
+}
+
+function PackageRow({ pkg, noun, tone, title, actions }) {
+  const { describe, run } = actions;
+  const state = describe(pkg, noun);
+  const palette = {
+    purple: ['border-purple-500/30', 'bg-purple-950/40 text-purple-300', 'purple'],
+    blue: ['border-blue-500/30', 'bg-blue-950/40 text-blue-300', 'primary'],
+    zinc: ['border-white/10', 'bg-white/5 text-zinc-400', 'primary'],
+  }[tone];
+  return (
+    <div className="rounded p-4 sm:p-5 bg-ps-card border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex items-center gap-4 sm:gap-5 min-w-0 flex-1">
+        <div className={`w-14 h-14 rounded overflow-hidden bg-black/50 border shrink-0 relative ${palette[0]}`}>
+          <div className={`absolute inset-0 flex items-center justify-center font-black text-[10px] tracking-wider ${palette[1]}`}>{noun.toUpperCase()}</div>
+          {pkg.icon && <img src={`/api/icons/${pkg.icon}.png`} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover" />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-x-2.5 gap-y-1 flex-wrap">
+            <span className="text-base font-bold text-white">{title}</span>
+            <span className="text-xs sm:text-sm font-mono text-zinc-400">({formatBytes(pkg.file_size)})</span>
+            {pkg.sdk_target && <Chip tone="cyan" mono className="!text-[10px] !py-0.5 !px-2">SDK target: {pkg.sdk_target}</Chip>}
+            {pkg.is_multipart && <Chip tone="amber" className="!text-[10px] !py-0.5 !px-2">Part {pkg.part_index} of {pkg.total_parts}</Chip>}
+          </div>
+          <p className="text-xs font-mono text-zinc-500 truncate mt-0.5" title={pkg.path}>{pkg.relative || pkg.filename}</p>
+          {state.disabled && !state.queued && (state.reason || pkg.install_disabled_reason) ? (
+            <p className="text-xs text-amber-400 mt-1">• {state.reason || pkg.install_disabled_reason}</p>
+          ) : null}
+        </div>
+      </div>
+      <Button tone={palette[2]} disabled={state.disabled} onClick={() => run([pkg])} className="sm:shrink-0 font-bold">
+        {state.queued && <Led tone="#a1a1aa" pulse />}
+        {state.label}
+      </Button>
+    </div>
+  );
+}
+
+function DlcCard({ pkg, actions }) {
+  const state = actions.describe(pkg, 'DLC');
+  return (
+    <div className={`w-full flex flex-col justify-between rounded p-2.5 border ${pkg.is_dlc_installed ? 'card-darked-out' : 'bg-ps-card border-white/10'}`}>
+      <div>
+        <Cover icon={pkg.icon} title={pkg.title_name}>
+          {pkg.is_dlc_installed && <span className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-emerald-600/90 text-[10px] font-bold text-white border border-emerald-400/30">INSTALLED</span>}
+          <span className="absolute bottom-2 right-2 z-20 text-[10px] font-bold px-1.5 py-0.5 rounded border bg-emerald-950/80 text-emerald-300/90 border-emerald-800/40">DLC</span>
+        </Cover>
+        <h4 className="text-sm font-bold text-white truncate mt-2" title={pkg.title_name}>{pkg.title_name || 'DLC'}</h4>
+        <div className="text-xs text-zinc-400 font-mono flex items-center justify-between mt-0.5">
+          <span className="truncate" title={pkg.content_id}>{pkg.content_id.slice(-16) || 'DLC'}</span>
+          <span className="text-zinc-500 whitespace-nowrap pl-2">{formatBytes(pkg.file_size)}</span>
+        </div>
+        {state.disabled && !state.queued && (state.reason || pkg.install_disabled_reason) ? (
+          <p className="text-[11px] text-amber-400 mt-1 truncate" title={state.reason || pkg.install_disabled_reason}>• {state.reason || pkg.install_disabled_reason}</p>
+        ) : null}
+      </div>
+      <Button tone="emerald" size="sm" disabled={state.disabled} onClick={() => actions.run([pkg])} className="mt-3 w-full font-bold !py-2 !text-xs sm:!text-sm">
+        {state.label}
+      </Button>
+    </div>
+  );
+}
+
+function MetaRow({ label, children, mono = true }) {
+  if (children === null || children === undefined || children === '' || children === false) return null;
+  return (
+    <div className="grid grid-cols-[7.5rem_1fr] sm:grid-cols-[10rem_1fr] gap-3 py-2 border-b border-dotted border-white/10 last:border-b-0">
+      <dt className="font-dot text-[13px] uppercase text-zinc-500 pt-0.5">{label}</dt>
+      <dd className={`text-sm text-zinc-100 min-w-0 break-words ${mono ? 'font-mono' : ''}`}>{children}</dd>
+    </div>
+  );
+}
+
+function Metadata({ group, meta }) {
+  const pkg = group.primaryPkg;
+  const localized = Object.entries(pkg.localized_titles || {});
+  return (
+    <div className="rounded bg-ps-card border border-white/10 p-5 sm:p-6">
+      <dl>
+        <MetaRow label="Title" mono={false}>{pkg.title_name}</MetaRow>
+        <MetaRow label="Title ID">{pkg.title_id}</MetaRow>
+        <MetaRow label="Content ID">{pkg.content_id}</MetaRow>
+        <MetaRow label="Version">{formatVersion(pkg.app_version)}</MetaRow>
+        <MetaRow label="Type">{pkg.pkg_type}{pkg.category ? ` · category ${pkg.category}${CATEGORY_HINT[pkg.category] ? ` (${CATEGORY_HINT[pkg.category]})` : ''}` : ''}</MetaRow>
+        <MetaRow label="Platform">{[pkg.platform, CONTAINER_LABEL[pkg.container]].filter(Boolean).join(' · ')}</MetaRow>
+        <MetaRow label="SDK">{pkg.sdk_version ? `${pkg.sdk_target || 'unknown'} (${sdkHex(pkg.sdk_version)})` : ''}</MetaRow>
+        <MetaRow label="Language">{pkg.default_language}</MetaRow>
+        {localized.length > 1 && (
+          <MetaRow label="Localized" mono={false}>
+            <ul className="space-y-1">
+              {localized.map(([lang, name]) => (
+                <li key={lang} className="flex gap-3"><span className="font-mono text-xs text-zinc-500 w-14 shrink-0 pt-0.5">{lang}</span><span>{name}</span></li>
+              ))}
+            </ul>
+          </MetaRow>
+        )}
+        <MetaRow label="In library">{plural(group.items.length, 'package')} · {formatBytes(group.totalSize)}</MetaRow>
+        <MetaRow label="Modified">{formatDate(group.latestMtime * 1000)}</MetaRow>
+      </dl>
+      {meta && (
+        <p className="text-[11px] text-zinc-500 mt-4 flex items-start gap-2">
+          <Icon name="info" className="w-3.5 h-3.5 mt-px" />
+          <span>Read from the package with PKG Manager's parser (pkg_parser.c, v{meta.parser.version} @ {meta.parser.commit.slice(0, 7)}).</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function FilesTable({ items }) {
+  const order = { base: 0, update: 1, dlc: 2 };
+  const rows = [...items].sort((a, b) => (order[a.pkg_type] ?? 3) - (order[b.pkg_type] ?? 3) || a.filename.localeCompare(b.filename));
+  const tone = { base: 'blue', update: 'purple', dlc: 'emerald' };
+  return (
+    <div className="rounded bg-ps-card border border-white/10 overflow-x-auto">
+      <table className="w-full text-left text-sm min-w-[640px]">
+        <thead>
+          <tr className="font-dot text-[13px] uppercase text-zinc-500 border-b border-white/10">
+            <th className="px-4 py-3 font-black">Type</th>
+            <th className="px-4 py-3 font-black">Version</th>
+            <th className="px-4 py-3 font-black">Content ID</th>
+            <th className="px-4 py-3 font-black text-right">Size</th>
+            <th className="px-4 py-3 font-black">File</th>
+          </tr>
+        </thead>
+        <tbody className="font-mono text-xs">
+          {rows.map((pkg) => (
+            <tr key={pkg.id} className="border-b border-dotted border-white/10 last:border-b-0 align-top">
+              <td className="px-4 py-3"><Chip tone={tone[pkg.pkg_type] || 'zinc'} className="!text-[10px] !py-0.5 !px-2 uppercase">{pkg.pkg_type}</Chip></td>
+              <td className="px-4 py-3 text-zinc-200 whitespace-nowrap">{formatVersion(pkg.app_version) || '—'}</td>
+              <td className="px-4 py-3 text-zinc-300 whitespace-nowrap">{pkg.content_id || '—'}</td>
+              <td className="px-4 py-3 text-zinc-300 text-right whitespace-nowrap">{formatBytes(pkg.file_size)}</td>
+              <td className="px-4 py-3 text-zinc-400 max-w-[22rem]">
+                <span className="block truncate text-zinc-200" title={pkg.filename}>{pkg.filename}</span>
+                <span className="block truncate text-zinc-600" title={pkg.path}>{pkg.path}</span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export default function TitleView({ id }) {
+  const { ready, meta, library, eligibility, target, consoles } = useApp();
+  const { back } = useRouter();
+  const actions = useInstallActions();
+  const group = useMemo(
+    () => groupTitles(library.packages, { eligibility: eligibility?.items || null }).groups.find((entry) => entry.id === id) || null,
+    [library.packages, eligibility, id],
+  );
+
+  if (!ready) {
+    return <div className="py-28 flex justify-center"><DotLoader className="text-[#0095ff]" style={{ width: '2.25rem', height: '2.25rem' }} /></div>;
+  }
+  if (!group) {
+    return (
+      <div className="max-w-3xl mx-auto">
+        <EmptyState glyph="search" title="Title not found" action={<Link to="/" className="ps5-focus-item px-5 py-2.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold">Back to library</Link>}>
+          This title is no longer on the shelf. Its package files may have been moved or removed.
+        </EmptyState>
+      </div>
+    );
+  }
+
+  const { base, updates, dlcs, others } = group;
+  const baseState = base ? actions.describe(base, 'Base') : null;
+  const baseDone = base && base.is_installed && base.can_install === false;
+  const latest = updates[0];
+  const comboReady = base && latest && baseState && !baseState.disabled;
+  const dlcsToAdd = dlcs.filter((pkg) => !pkg.is_dlc_installed && !actions.describe(pkg, 'DLC').disabled);
+  const baseLabel = base ? `Base ${formatVersion(base.app_version) || 'v1.00'}` : '';
+  const checking = target && target.status?.online && !isOutdated(target) && !group.known;
+
+  return (
+    <div className="max-w-6xl mx-auto space-y-6 pb-6">
+      <div className="flex items-center gap-4 border-b border-white/10 pb-4">
+        <button type="button" onClick={() => back('/')} className="px-4 sm:px-5 py-2.5 rounded ps5-focus-item bg-white/5 hover:bg-white/10 border border-white/10 text-sm sm:text-base font-semibold flex items-center gap-2 text-zinc-200 shrink-0 cursor-pointer">
+          <span>&larr;</span>
+          <span>Back<span className="hidden sm:inline"> to Library</span></span>
+        </button>
+        <div className="text-sm text-zinc-400 flex items-center gap-2 min-w-0">
+          <span className="shrink-0 hidden sm:inline">Library</span>
+          <span className="shrink-0 text-zinc-600 hidden sm:inline">&rsaquo;</span>
+          <span className="text-white font-semibold truncate">{group.title_name}</span>
+        </div>
+      </div>
+
+      {/* Hero */}
+      <div className="rounded bg-ps-card border border-white/10 p-5 sm:p-7 space-y-6">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 lg:gap-8">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 sm:gap-7 min-w-0 flex-1">
+            <Cover icon={group.icon} title={group.title_name} eager className="w-40 sm:w-48 shrink-0">
+              <PlatformBadge platform={group.platform} className="absolute top-2 right-2 z-20" />
+            </Cover>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-3xl sm:text-4xl font-black text-white leading-tight break-words">{group.title_name}</h2>
+              <div className="flex items-center gap-2 mt-3 flex-wrap">
+                {group.title_id && <Chip mono>{group.title_id}</Chip>}
+                {group.primaryPkg.sdk_target && <Chip tone="cyan" mono>SDK target: {group.primaryPkg.sdk_target}</Chip>}
+                <Chip mono>Total: {formatBytes(group.totalSize)}</Chip>
+                {group.isBaseInstalled && <Chip tone="emerald">Base Installed{group.installedVersion ? ` (${group.installedVersion})` : ''}</Chip>}
+              </div>
+
+              <div className="mt-4 flex items-center gap-2.5 text-xs text-zinc-400 flex-wrap">
+                <span className="font-dot text-[13px] uppercase text-zinc-500">Target</span>
+                {target ? (
+                  <>
+                    <Led tone={consoleTone(target)} pulse={checking} />
+                    <span className="font-semibold text-zinc-200">{target.name}</span>
+                    <span className="text-zinc-500">
+                      {!target.status?.online ? (target.status?.state === 'unknown' ? 'checking…' : 'offline')
+                        : isOutdated(target) ? 'PKG Manager needs an update'
+                        : checking ? 'checking installed version…'
+                        : group.isBaseInstalled ? (group.isEverythingInstalled ? 'everything installed' : group.hasNewContent ? 'new content available' : 'installed')
+                        : 'not installed'}
+                    </span>
+                  </>
+                ) : (
+                  <Link to="/consoles?add=1" className="text-blue-300 hover:text-blue-200 underline underline-offset-2">Add a console to install</Link>
+                )}
+              </div>
+
+              {!group.isBaseInstalled && !base && (updates.length > 0 || dlcs.length > 0) && (
+                <p className="text-xs text-amber-300 mt-3 font-medium">Base package is required to install updates and DLC.</p>
+              )}
+            </div>
+          </div>
+
+          {/* Base action */}
+          <div className="shrink-0 w-full lg:w-auto lg:min-w-[19rem]">
+            {!base ? (
+              <div className="px-5 py-3 rounded bg-white/5 border border-white/10 text-sm font-medium text-zinc-400 text-center">No Base PKG in Library</div>
+            ) : baseDone ? (
+              <div className="px-6 py-3 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-base font-bold flex items-center justify-center gap-2">
+                <Icon name="check" className="w-5 h-5" strokeWidth={2.5} />
+                <span>Base Installed</span>
+              </div>
+            ) : baseState.disabled && !baseState.queued ? (
+              <div className="flex flex-col items-stretch gap-2.5">
+                <Button size="lg" disabled className="w-full font-bold">{baseState.label}</Button>
+                {(baseState.reason || base.install_disabled_reason) && (
+                  <p className="text-xs text-amber-400 text-center">{baseState.reason || base.install_disabled_reason}</p>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-col items-stretch gap-2.5">
+                {latest && (
+                  <Button tone="hero" size="lg" icon="download" disabled={!comboReady} onClick={() => actions.run([base, latest])} className="w-full font-bold">
+                    {baseState.queued ? 'Queued' : `${base.is_installed ? 'Upgrade' : actions.verb} Base + Update (${formatBytes(base.file_size + latest.file_size)})`}
+                  </Button>
+                )}
+                <Button tone="primary" size="lg" icon="download" disabled={baseState.disabled} onClick={() => actions.run([base])} className="w-full font-bold">
+                  {baseState.disabled ? baseState.label : `${base.is_installed ? 'Upgrade' : actions.verb} ${baseLabel}${latest ? ' Only' : ''} (${formatBytes(base.file_size)})`}
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {isOutdated(target) && <Banner tone="amber">{tooOldText(target.status.version)}</Banner>}
+        {target && target.status?.state === 'offline' && (
+          <Banner tone="amber">
+            <strong className="font-semibold">{target.name} is offline.</strong> Start PKG Manager on the console{consoles.length > 1 ? ', or pick another target in the header' : ''} to install from here.
+          </Banner>
+        )}
+      </div>
+
+      {group.bases.length > 1 && (
+        <section className="space-y-3">
+          <SectionHeading count={`${group.bases.length - 1} Available`} tone="blue">Other base packages</SectionHeading>
+          <div className="space-y-2.5">
+            {group.bases.slice(1).map((pkg) => <PackageRow key={pkg.id} pkg={pkg} noun="Base" tone="blue" title={`Base ${formatVersion(pkg.app_version)}`} actions={actions} />)}
+          </div>
+        </section>
+      )}
+
+      {updates.length > 0 && (
+        <section className="space-y-3">
+          <SectionHeading count={`${updates.length} Available`} tone="purple">Updates</SectionHeading>
+          <div className="space-y-2.5">
+            {updates.map((pkg) => <PackageRow key={pkg.id} pkg={pkg} noun="Update" tone="purple" title={pkg.app_version ? `Update ${formatVersion(pkg.app_version)}` : 'Package Update'} actions={actions} />)}
+          </div>
+        </section>
+      )}
+
+      {dlcs.length > 0 && (
+        <section className="space-y-3">
+          <SectionHeading
+            count={`${dlcs.length} Available`}
+            tone="emerald"
+            action={dlcsToAdd.length > 1 ? <Button tone="emerald" size="sm" onClick={() => actions.run(dlcsToAdd)} className="font-bold">{actions.verb} all DLCs ({dlcsToAdd.length})</Button> : null}
+          >
+            Downloadable content
+          </SectionHeading>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5">
+            {dlcs.map((pkg) => <DlcCard key={pkg.id} pkg={pkg} actions={actions} />)}
+          </div>
+        </section>
+      )}
+
+      {others.length > 0 && (
+        <section className="space-y-3">
+          <SectionHeading count={others.length} tone="zinc">Other packages</SectionHeading>
+          <div className="space-y-2.5">
+            {others.map((pkg) => <PackageRow key={pkg.id} pkg={pkg} noun="PKG" tone="zinc" title={pkg.title_name || pkg.filename} actions={actions} />)}
+          </div>
+        </section>
+      )}
+
+      <section className="space-y-3">
+        <SectionHeading tone="zinc">Metadata</SectionHeading>
+        <Metadata group={group} meta={meta} />
+      </section>
+
+      <section className="space-y-3">
+        <SectionHeading count={group.items.length} tone="zinc">Package files</SectionHeading>
+        <FilesTable items={group.items} />
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,226 @@
+// Library folders, scan schedule and credits.
+import React, { useEffect, useState } from 'react';
+import { useApp } from '../lib/store.jsx';
+import { api } from '../lib/api.js';
+import { plural, timeAgo } from '../lib/format.js';
+import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
+import { Banner, Button, Icon, IconButton, Modal, inputClass } from '../components/ui.jsx';
+
+const INTERVAL_LABEL = { 0: 'Only when I press Rescan', 5: 'Every 5 minutes', 10: 'Every 10 minutes', 30: 'Every 30 minutes', 60: 'Every hour', 360: 'Every 6 hours', 1440: 'Once a day' };
+
+// Starts in the folder typed into the path field, if there is one.
+function FolderBrowser({ start, onPick, onClose }) {
+  const [listing, setListing] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const open = async (path) => {
+    setLoading(true);
+    setError('');
+    try {
+      setListing(await api.browse(path));
+    } catch (failure) {
+      setError(failure.message);
+    }
+    setLoading(false);
+  };
+  useEffect(() => {
+    (async () => {
+      if (start) {
+        try {
+          setListing(await api.browse(start));
+          setLoading(false);
+          return;
+        } catch { /* fall back to the home folder */ }
+      }
+      await open('');
+    })();
+  }, []);
+
+  return (
+    <Modal
+      title="Choose folder"
+      wide
+      onClose={onClose}
+      footer={<>
+        <Button tone="ghost" onClick={onClose}>Cancel</Button>
+        <Button tone="primary" disabled={!listing} onClick={() => onPick(listing.path)}>Use this folder</Button>
+      </>}
+    >
+      <div className="flex items-center gap-2 mb-3">
+        <IconButton icon="up" label="Parent folder" disabled={!listing?.parent} onClick={() => open(listing.parent)} className="!w-9 !h-9" />
+        <div className="flex-1 min-w-0 bg-ps-field border border-white/10 rounded px-3 py-2 font-mono text-xs text-zinc-200 truncate" title={listing?.path}>{listing?.path || '…'}</div>
+      </div>
+      {error && <Banner tone="rose">{error}</Banner>}
+      <div className="border border-white/10 rounded bg-black/30 h-72 overflow-y-auto">
+        {loading ? (
+          <div className="h-full flex items-center justify-center"><DotLoader className="text-[#0095ff]" /></div>
+        ) : listing && listing.folders.length === 0 ? (
+          <div className="h-full flex items-center justify-center text-sm text-zinc-500">No sub-folders here</div>
+        ) : listing ? (
+          listing.folders.map((folder) => (
+            <button key={folder.path} type="button" onClick={() => open(folder.path)} className="w-full px-3.5 py-2.5 flex items-center gap-3 text-left text-sm text-zinc-200 hover:bg-white/5 border-b border-dotted border-white/10 last:border-b-0 cursor-pointer">
+              <Icon name="folder" className="w-4 h-4 text-[#0095ff]" />
+              <span className="truncate flex-1">{folder.name}</span>
+              <Icon name="chevronRight" className="w-3.5 h-3.5 text-zinc-600" />
+            </button>
+          ))
+        ) : null}
+      </div>
+      {listing && (
+        <p className="text-xs text-zinc-500 mt-3 font-mono">
+          {listing.packages > 0 ? `${plural(listing.packages, '.pkg file')} directly in this folder` : 'No .pkg files directly in this folder'} · sub-folders are scanned too
+        </p>
+      )}
+    </Modal>
+  );
+}
+
+export default function SettingsView() {
+  const { meta, settings, library, saveSettings, rescan, toast } = useApp();
+  const [draft, setDraft] = useState('');
+  const [browsing, setBrowsing] = useState(false);
+  const [showProblems, setShowProblems] = useState(false);
+  const scan = library.scan;
+
+  const addFolder = async (folder) => {
+    const value = (folder ?? draft).trim();
+    if (!value) return;
+    if (settings.libraryPaths.includes(value)) {
+      toast('That folder is already in the library', 'info');
+      return;
+    }
+    const saved = await saveSettings({ libraryPaths: [...settings.libraryPaths, value] });
+    if (saved) {
+      setDraft('');
+      toast('Folder added. Scanning…', 'success');
+    }
+  };
+  const removeFolder = (folder) => saveSettings({ libraryPaths: settings.libraryPaths.filter((entry) => entry !== folder) });
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-8">
+      <div className="border-b border-white/10 pb-5">
+        <h2 className="font-dot text-3xl sm:text-4xl uppercase text-white leading-none">Settings</h2>
+      </div>
+
+      <section className="space-y-4">
+        <SectionHeading count={settings.libraryPaths.length} tone="blue">Library folders</SectionHeading>
+        <p className="text-sm text-zinc-400 leading-relaxed">
+          PKG Shelf looks for <span className="font-mono text-zinc-300">.pkg</span> files in these folders and everything below them. Files are only read, never changed.
+        </p>
+
+        <div className="space-y-2.5">
+          {settings.libraryPaths.length === 0 && (
+            <div className="rounded border border-dashed border-white/15 p-6 text-center text-sm text-zinc-500">No folders yet. Add the first one below.</div>
+          )}
+          {settings.libraryPaths.map((folder) => {
+            const root = library.roots.find((entry) => entry.path === folder);
+            const missing = root && root.exists === false;
+            return (
+              <div key={folder} className="rounded p-4 bg-ps-card border border-white/10 flex items-center gap-4">
+                <div className={`w-11 h-11 rounded border flex items-center justify-center shrink-0 ${missing ? 'bg-amber-500/10 border-amber-500/30 text-amber-300' : 'bg-[#0095ff]/10 border-[#0095ff]/30 text-[#0095ff]'}`}>
+                  <Icon name={missing ? 'warning' : 'folder'} className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-mono text-sm text-white truncate" title={folder}>{folder}</div>
+                  <div className="flex items-center gap-2 mt-1 text-xs">
+                    <Led tone={missing ? 'busy' : 'online'} />
+                    <span className={missing ? 'text-amber-300' : 'text-zinc-400'}>
+                      {missing ? 'Folder is missing or not mounted. Its packages stay listed until it returns.' : root ? plural(root.packages, 'package') : 'Waiting for first scan'}
+                    </span>
+                  </div>
+                </div>
+                <Button size="sm" tone="danger" icon="trash" onClick={() => removeFolder(folder)}><span className="hidden sm:inline">Remove</span></Button>
+              </div>
+            );
+          })}
+        </div>
+
+        <form className="flex flex-col sm:flex-row gap-2.5" onSubmit={(event) => { event.preventDefault(); void addFolder(); }}>
+          <input className={`${inputClass} flex-1`} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="/mnt/games/pkg" spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-label="Folder path" />
+          <div className="flex gap-2.5">
+            <Button icon="folder" onClick={() => setBrowsing(true)} className="flex-1 sm:flex-none">Browse</Button>
+            <Button tone="primary" icon="plus" type="submit" disabled={!draft.trim()} className="flex-1 sm:flex-none font-bold">Add folder</Button>
+          </div>
+        </form>
+      </section>
+
+      <section className="space-y-4">
+        <SectionHeading tone="zinc">Scanning</SectionHeading>
+        <div className="rounded bg-ps-card border border-white/10 divide-y divide-dotted divide-white/10">
+          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-semibold text-white">Look for new packages</div>
+              <div className="text-xs text-zinc-500 mt-0.5">Unchanged files are skipped, so repeat scans are quick.</div>
+            </div>
+            <select
+              value={settings.scanIntervalMinutes}
+              onChange={(event) => saveSettings({ scanIntervalMinutes: Number(event.target.value) })}
+              className="bg-ps-field border border-white/10 rounded px-3 py-2 text-sm text-white cursor-pointer"
+              aria-label="Scan interval"
+            >
+              {(meta?.scanIntervals || [0, 5, 10, 30, 60]).map((minutes) => <option key={minutes} value={minutes}>{INTERVAL_LABEL[minutes] || `Every ${minutes} minutes`}</option>)}
+            </select>
+          </div>
+          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              {scan.scanning ? <DotLoader className="text-[#0095ff] shrink-0" style={{ width: '1.1rem', height: '1.1rem' }} /> : <Led tone="online" />}
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-white">
+                  {scan.scanning ? (scan.phase === 'parsing' ? `Reading packages ${scan.done}/${scan.total}` : 'Scanning folders…') : `${plural(library.packages.length, 'package')} on the shelf`}
+                </div>
+                <div className="text-xs text-zinc-500 mt-0.5 truncate">
+                  {scan.scanning ? scan.current : scan.finishedAt ? `Last scan ${timeAgo(scan.finishedAt)}` : 'Not scanned yet'}
+                </div>
+              </div>
+            </div>
+            <Button onClick={rescan} disabled={scan.scanning}>
+              <Icon name="refresh" className={`w-4 h-4 ${scan.scanning ? 'animate-spin' : ''}`} />
+              {scan.scanning ? 'Scanning...' : 'Rescan now'}
+            </Button>
+          </div>
+          {library.problems.length > 0 && (
+            <div className="p-4 sm:p-5">
+              <button type="button" onClick={() => setShowProblems((value) => !value)} className="flex items-center gap-2.5 text-sm text-amber-300 font-semibold cursor-pointer">
+                <Icon name="warning" className="w-4 h-4" />
+                {plural(library.problems.length, 'file')} could not be read
+                <Icon name="chevron" className={`w-3.5 h-3.5 transition-transform ${showProblems ? 'rotate-180' : ''}`} />
+              </button>
+              {showProblems && (
+                <ul className="mt-3 space-y-2">
+                  {library.problems.map((problem) => (
+                    <li key={problem.path} className="text-xs">
+                      <div className="font-mono text-zinc-300 break-all">{problem.path}</div>
+                      <div className="text-zinc-500">{problem.error}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {meta && (
+        <section className="space-y-4">
+          <SectionHeading tone="zinc">About</SectionHeading>
+          <div className="rounded bg-ps-card border border-white/10 p-5 sm:p-6 text-sm text-zinc-300 space-y-3 leading-relaxed">
+            <p><span className="font-dot text-lg uppercase text-white mr-2">PKG Shelf</span><span className="font-mono text-xs text-zinc-400">v{meta.version}</span></p>
+            <p>
+              A library for PS4 and PS5 FPKG files that installs straight to consoles running{' '}
+              <a href={meta.parser.repo} target="_blank" rel="noopener noreferrer" className="text-blue-300 hover:text-blue-200 underline underline-offset-2">PKG Manager</a> by itsPLK.
+            </p>
+            <ul className="space-y-1.5 text-xs text-zinc-400">
+              <li className="flex gap-2"><Led tone="accent" className="mt-1" /><span>Package metadata is read with PKG Manager's own parser (<span className="font-mono">pkg_parser.c</span>, v{meta.parser.version} @ <span className="font-mono">{meta.parser.commit.slice(0, 7)}</span>) compiled to WebAssembly.</span></li>
+              <li className="flex gap-2"><Led tone="accent" className="mt-1" /><span>Installs use PKG Manager's Direct Install: packages are streamed to the console over your network, nothing is copied to USB.</span></li>
+              <li className="flex gap-2"><Led tone="accent" className="mt-1" /><span>Free software under the GNU GPL v3.</span></li>
+            </ul>
+          </div>
+        </section>
+      )}
+
+      {browsing && <FolderBrowser start={draft.trim()} onClose={() => setBrowsing(false)} onPick={(folder) => { setBrowsing(false); void addFolder(folder); }} />}
+    </div>
+  );
+}

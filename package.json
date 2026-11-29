@@ -1,0 +1,39 @@
+{
+  "name": "pkg-shelf",
+  "version": "0.1.0",
+  "description": "Self-hosted library for PS4/PS5 FPKG games with direct install to consoles running PKG Manager",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "bin": {
+    "pkg-shelf": "server/index.js"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "dev:web": "vite web",
+    "build": "vite build web",
+    "build:parser": "bash server/parser/build.sh",
+    "test": "node --test test/",
+    "test:upstream": "node --test test/upstream-compat.test.mjs",
+    "mock": "node tools/mock-console.mjs",
+    "demo": "node tools/demo.mjs",
+    "screenshots": "node tools/screenshots.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/doto": "^5.3.0",
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "autoprefixer": "^10.7.1",
+    "playwright-core": "^1.65.1",
+    "postcss": "^8.5.34",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tailwindcss": "^3.4.19",
+    "vite": "^8.4.0"
+  }
+}

@@ -1,0 +1,212 @@
+// App chrome: PKG Manager's header bar, re-lit with dot-matrix navigation and a
+// target-console selector. Phones get a bottom tab bar.
+import React, { useEffect, useRef, useState } from 'react';
+import { useApp } from '../lib/store.jsx';
+import { Link, useRouter } from '../lib/router.jsx';
+import { formatBytes } from '../lib/format.js';
+import { DotGlyph, DotMeter, Led } from './dot.jsx';
+import { Icon } from './ui.jsx';
+
+export const NAV = [
+  { to: '/', label: 'Library', glyph: 'library', match: (path) => path === '/' || path.startsWith('/title/') },
+  { to: '/installs', label: 'Installs', glyph: 'installs', match: (path) => path.startsWith('/installs') },
+  { to: '/consoles', label: 'Consoles', glyph: 'consoles', match: (path) => path.startsWith('/consoles') },
+  { to: '/settings', label: 'Settings', glyph: 'settings', match: (path) => path.startsWith('/settings') },
+];
+
+export function consoleTone(console_) {
+  if (!console_) return 'offline';
+  if (console_.status?.state === 'unknown') return 'busy';
+  if (console_.status?.online && console_.status.supported === false) return 'busy';
+  return console_.status?.online ? 'online' : 'offline';
+}
+
+function useInstallSummary() {
+  const { pendingInstalls } = useApp();
+  const active = pendingInstalls.filter((job) => job.state !== 'queued');
+  const installing = active.filter((job) => job.state === 'installing');
+  const percent = installing.length
+    ? installing.reduce((sum, job) => sum + (Number(job.progress) || 0), 0) / installing.length
+    : null;
+  return { count: pendingInstalls.length, active: active.length, percent };
+}
+
+export function ConsolePicker({ compact = false }) {
+  const { consoles, target, setTargetId } = useApp();
+  const { navigate } = useRouter();
+  const [open, setOpen] = useState(false);
+  const root = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (event) => { if (!root.current?.contains(event.target)) setOpen(false); };
+    const onKey = (event) => { if (event.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  if (!consoles.length) {
+    return (
+      <Link to="/consoles?add=1" className="ps5-focus-item px-3 py-2 rounded bg-[#0095ff]/15 border border-[#0095ff]/40 text-xs font-bold text-blue-200 flex items-center gap-2 whitespace-nowrap">
+        <Icon name="plus" className="w-3.5 h-3.5" />
+        <span>{compact ? 'Console' : 'Add console'}</span>
+      </Link>
+    );
+  }
+
+  const storage = target?.status?.storage?.internal || target?.status?.storage;
+  const usedPercent = storage?.total ? Math.min(100, (Number(storage.used ?? storage.total - storage.free) / storage.total) * 100) : null;
+
+  return (
+    <div ref={root} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title="Target console for installs"
+        className={`ps5-focus-item flex items-center gap-2.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded text-left cursor-pointer ${compact ? 'px-2.5 py-1.5 max-w-[46vw]' : 'px-3 py-1.5 min-w-[230px] max-w-[300px]'}`}
+      >
+        <Led tone={consoleTone(target)} pulse={target?.status?.state === 'unknown'} />
+        <div className="flex flex-col min-w-0 flex-1">
+          <span className="text-xs font-bold text-white truncate leading-tight">{target?.name}</span>
+          {!compact && (
+            target?.status?.online && storage ? (
+              <>
+                <span className="font-mono text-[10px] text-zinc-400 whitespace-nowrap leading-tight mt-0.5">{formatBytes(storage.free)} free <span className="text-zinc-600">/ {formatBytes(storage.total)}</span></span>
+                <DotMeter value={usedPercent} pitch={5} className="mt-1" label="Internal storage used" />
+              </>
+            ) : (
+              <span className="font-mono text-[10px] text-zinc-500 leading-tight mt-0.5">{target?.status?.state === 'unknown' ? 'checking…' : 'offline'}</span>
+            )
+          )}
+        </div>
+        <Icon name="chevron" className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+
+      {open && (
+        <div role="listbox" className="absolute right-0 mt-2 w-72 max-w-[88vw] z-40 bg-ps-card border border-white/15 rounded shadow-2xl animate-fade-in">
+          <div className="px-3.5 pt-3 pb-2 font-dot text-sm uppercase text-zinc-400">Install target</div>
+          <div className="max-h-[50vh] overflow-y-auto">
+            {consoles.map((entry) => {
+              const selected = entry.id === target?.id;
+              const free = entry.status?.storage?.internal?.free ?? entry.status?.storage?.free;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => { setTargetId(entry.id); setOpen(false); }}
+                  className={`w-full px-3.5 py-2.5 flex items-center gap-3 text-left cursor-pointer border-l-2 ${selected ? 'bg-blue-500/15 border-[#0095ff]' : 'border-transparent hover:bg-white/5'}`}
+                >
+                  <Led tone={consoleTone(entry)} />
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-semibold text-white truncate">{entry.name}</span>
+                    <span className="block font-mono text-[11px] text-zinc-500 truncate">
+                      {entry.host}{entry.status?.online ? (free ? ` · ${formatBytes(free)} free` : '') : entry.status?.state === 'unknown' ? ' · checking…' : ' · offline'}
+                    </span>
+                  </span>
+                  {selected && <Icon name="check" className="w-4 h-4 text-[#0095ff]" />}
+                </button>
+              );
+            })}
+          </div>
+          <button type="button" onClick={() => { setOpen(false); navigate('/consoles'); }} className="w-full px-3.5 py-2.5 border-t border-white/10 text-xs font-semibold text-zinc-300 hover:text-white hover:bg-white/5 text-left cursor-pointer flex items-center gap-2">
+            <Icon name="edit" className="w-3.5 h-3.5" />
+            Manage consoles
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Header() {
+  const { path } = useRouter();
+  const summary = useInstallSummary();
+  return (
+    <header className="border-b border-white/10 bg-ps-surface px-4 py-3 sm:px-6 sticky top-0 z-30">
+      <div className="w-full flex items-center justify-between gap-4">
+        <Link to="/" className="flex items-center gap-3 shrink-0 rounded">
+          <div className="w-10 h-10 rounded bg-[#0095ff] flex items-center justify-center border border-white/20 shrink-0">
+            <DotGlyph name="logo" cell={3.4} color="#ffffff" />
+          </div>
+          <span className="font-dot text-xl sm:text-2xl uppercase text-white leading-none whitespace-nowrap">PKG Shelf</span>
+        </Link>
+
+        <nav className="hidden md:flex items-center gap-1 lg:gap-2" aria-label="Main">
+          {NAV.map((item) => {
+            const active = item.match(path);
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                aria-current={active ? 'page' : undefined}
+                className={`ps5-focus-item px-3 py-2 rounded flex items-center gap-2 border transition-colors ${active ? 'bg-white/10 border-white/20 text-white' : 'border-transparent text-zinc-400 hover:text-white hover:bg-white/5'}`}
+              >
+                <DotGlyph name={item.glyph} cell={2.4} color={active ? '#0095ff' : 'currentColor'} glow={active} />
+                <span className="font-dot text-[15px] uppercase leading-none">{item.label}</span>
+                {item.to === '/installs' && summary.count > 0 && (
+                  <span className="flex items-center gap-1.5 pl-1">
+                    <span className="bg-blue-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none">{summary.count}</span>
+                    {summary.percent !== null && <span className="font-mono text-[11px] text-blue-200">{Math.floor(summary.percent)}%</span>}
+                  </span>
+                )}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="hidden md:block"><ConsolePicker /></div>
+        <div className="md:hidden"><ConsolePicker compact /></div>
+      </div>
+    </header>
+  );
+}
+
+export function BottomNav() {
+  const { path } = useRouter();
+  const summary = useInstallSummary();
+  return (
+    <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-ps-surface/95 backdrop-blur border-t border-white/10 grid grid-cols-4 pb-[env(safe-area-inset-bottom)]" aria-label="Main">
+      {NAV.map((item) => {
+        const active = item.match(path);
+        return (
+          <Link key={item.to} to={item.to} aria-current={active ? 'page' : undefined} className={`relative flex flex-col items-center gap-1.5 pt-2.5 pb-2 ${active ? 'text-white' : 'text-zinc-500'}`}>
+            <span className={`absolute top-0 h-[3px] w-10 rounded-b ${active ? 'bg-[#0095ff] shadow-[0_0_8px_#0095ff]' : 'bg-transparent'}`} />
+            <span className="relative">
+              <DotGlyph name={item.glyph} cell={3} color={active ? '#0095ff' : 'currentColor'} glow={active} />
+              {item.to === '/installs' && summary.count > 0 && (
+                <span className="absolute -top-1.5 -right-3 bg-blue-600 text-white text-[10px] font-bold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center leading-none">{summary.count}</span>
+              )}
+            </span>
+            <span className="font-dot text-[12px] uppercase leading-none">{item.label}</span>
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+export function Footer() {
+  const { meta } = useApp();
+  if (!meta) return null;
+  return (
+    <footer className="w-full py-4 px-4 text-center text-[11px] text-zinc-600 border-t border-white/5 select-none">
+      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+        <span>PKG Shelf v{meta.version}</span>
+        <span className="text-zinc-700 hidden sm:inline">&bull;</span>
+        <span>
+          Metadata parser and direct install by{' '}
+          <a href={meta.parser.repo} target="_blank" rel="noopener noreferrer" className="text-zinc-500 hover:text-zinc-400 underline underline-offset-2">PKG Manager</a>
+          {' '}v{meta.parser.version} ({meta.parser.commit.slice(0, 7)})
+        </span>
+      </div>
+    </footer>
+  );
+}

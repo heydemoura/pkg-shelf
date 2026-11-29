@@ -1,0 +1,232 @@
+// Application state: one context fed by the REST API plus a server-sent-events
+// stream, so every open tab follows scans, console status and installs live.
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { api } from './api.js';
+import { FINISHED_STATES, PENDING_STATES } from './titles.js';
+
+const AppContext = createContext(null);
+export const useApp = () => useContext(AppContext);
+
+const EMPTY_LIBRARY = { revision: 0, packages: [], scan: { scanning: false, phase: 'idle', done: 0, total: 0, current: '' }, roots: [], problems: [] };
+const TARGET_KEY = 'pkgshelf.target';
+
+let toastSerial = 0;
+
+export function AppProvider({ children }) {
+  const [ready, setReady] = useState(false);
+  const [connected, setConnected] = useState(true);
+  const [meta, setMeta] = useState(null);
+  const [settings, setSettings] = useState({ libraryPaths: [], scanIntervalMinutes: 10 });
+  const [library, setLibrary] = useState(EMPTY_LIBRARY);
+  const [consoles, setConsoles] = useState([]);
+  const [installs, setInstalls] = useState([]);
+  const [eligibility, setEligibility] = useState(null);
+  const [targetId, setTargetIdState] = useState(() => localStorage.getItem(TARGET_KEY) || '');
+  const [toasts, setToasts] = useState([]);
+
+  const toast = useCallback((message, type = 'info') => {
+    const id = ++toastSerial;
+    setToasts((list) => [...list.slice(-3), { id, message, type }]);
+    setTimeout(() => setToasts((list) => list.filter((entry) => entry.id !== id)), type === 'error' ? 6500 : 4000);
+  }, []);
+
+  // ---- target console --------------------------------------------------------
+  const target = useMemo(
+    () => consoles.find((entry) => entry.id === targetId) || consoles[0] || null,
+    [consoles, targetId],
+  );
+  const setTargetId = useCallback((id) => {
+    localStorage.setItem(TARGET_KEY, id);
+    setTargetIdState(id);
+  }, []);
+
+  // ---- loading ---------------------------------------------------------------
+  const libraryRevision = useRef(0);
+  const loadLibrary = useCallback(async () => {
+    const data = await api.library();
+    libraryRevision.current = data.revision;
+    setLibrary(data);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    const [metaData, settingsData, consoleData, installData] = await Promise.all([api.meta(), api.settings(), api.consoles(), api.installs()]);
+    setMeta(metaData);
+    setSettings(settingsData);
+    setConsoles(consoleData);
+    setInstalls(installData.jobs);
+    await loadLibrary();
+  }, [loadLibrary]);
+
+  // ---- eligibility of the target console ----------------------------------------
+  const targetKey = target ? target.id : '';
+  const targetKeyRef = useRef(targetKey);
+  targetKeyRef.current = targetKey;
+  const eligibilityTimer = useRef(null);
+  const loadEligibility = useCallback(async (id) => {
+    if (!id) {
+      setEligibility(null);
+      return;
+    }
+    try {
+      const data = await api.eligibility(id);
+      // Ignore answers for a console that stopped being the target meanwhile.
+      if (id === targetKeyRef.current) setEligibility(data);
+    } catch {
+      if (id === targetKeyRef.current) setEligibility(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    setEligibility(null);
+    void loadEligibility(targetKey);
+  }, [targetKey, loadEligibility]);
+
+  // ---- live updates ----------------------------------------------------------
+  const seenStates = useRef(new Map());
+  const applyInstalls = useCallback((jobs) => {
+    for (const job of jobs) {
+      const before = seenStates.current.get(job.id);
+      if (before && before !== job.state && FINISHED_STATES.has(job.state)) {
+        const name = job.title_name || job.filename || 'Package';
+        if (job.state === 'completed') toast(`${name} installed on ${job.console_name}`, 'success');
+        else if (job.state === 'failed') toast(`${name}: ${job.error || 'installation failed'}`, 'error');
+      }
+      seenStates.current.set(job.id, job.state);
+    }
+    setInstalls(jobs);
+  }, [toast]);
+
+  useEffect(() => {
+    let source = null;
+    let closed = false;
+    let retry = null;
+
+    const connect = () => {
+      source = new EventSource('/api/events');
+      source.onopen = () => {
+        setConnected(true);
+        loadAll().then(() => setReady(true)).catch(() => {});
+        void loadEligibility(targetKeyRef.current);
+      };
+      source.onerror = () => {
+        setConnected(false);
+        // EventSource retries by itself unless the server answered with an error.
+        if (source.readyState === EventSource.CLOSED && !closed) {
+          clearTimeout(retry);
+          retry = setTimeout(connect, 2000);
+        }
+      };
+      source.addEventListener('library', (event) => {
+        const status = JSON.parse(event.data);
+        setLibrary((current) => ({ ...current, scan: status.scan }));
+        if (status.revision !== libraryRevision.current) {
+          libraryRevision.current = status.revision;
+          loadLibrary().catch(() => {});
+        }
+      });
+      source.addEventListener('consoles', (event) => setConsoles(JSON.parse(event.data)));
+      source.addEventListener('installs', (event) => applyInstalls(JSON.parse(event.data)));
+      source.addEventListener('progress', (event) => {
+        const patches = new Map(JSON.parse(event.data).map((patch) => [patch.id, patch]));
+        setInstalls((list) => list.map((job) => (patches.has(job.id) ? { ...job, ...patches.get(job.id) } : job)));
+      });
+      source.addEventListener('eligibility', (event) => {
+        const { consoleId } = JSON.parse(event.data);
+        if (consoleId !== targetKeyRef.current) return;
+        clearTimeout(eligibilityTimer.current);
+        eligibilityTimer.current = setTimeout(() => loadEligibility(consoleId), 150);
+      });
+    };
+    connect();
+    return () => {
+      closed = true;
+      clearTimeout(retry);
+      clearTimeout(eligibilityTimer.current);
+      source?.close();
+    };
+  }, [loadAll, loadLibrary, loadEligibility, applyInstalls]);
+
+  // A console coming back online gets fresh eligibility data shortly after.
+  const targetOnline = Boolean(target?.status?.online);
+  useEffect(() => {
+    if (targetKey && targetOnline) void loadEligibility(targetKey);
+  }, [targetKey, targetOnline, loadEligibility]);
+
+  // ---- actions ---------------------------------------------------------------
+  const guard = useCallback(async (action, failure) => {
+    try {
+      return await action();
+    } catch (error) {
+      toast(failure ? `${failure}: ${error.message}` : error.message, 'error');
+      return null;
+    }
+  }, [toast]);
+
+  const actions = useMemo(() => ({
+    rescan: () => guard(async () => {
+      const status = await api.scan();
+      setLibrary((current) => ({ ...current, scan: status.scan }));
+      return status;
+    }),
+    saveSettings: (patch) => guard(async () => {
+      const saved = await api.saveSettings(patch);
+      setSettings(saved);
+      return saved;
+    }),
+    addConsole: async (fields) => {
+      const created = await api.addConsole(fields);
+      setConsoles((list) => (list.some((entry) => entry.id === created.id) ? list : [...list, created]));
+      return created;
+    },
+    updateConsole: async (id, fields) => {
+      const updated = await api.updateConsole(id, fields);
+      setConsoles((list) => list.map((entry) => (entry.id === id ? updated : entry)));
+      return updated;
+    },
+    removeConsole: (id) => guard(async () => {
+      await api.removeConsole(id);
+      setConsoles((list) => list.filter((entry) => entry.id !== id));
+      return true;
+    }),
+    refreshConsole: (id) => guard(async () => {
+      const updated = await api.refreshConsole(id);
+      setConsoles((list) => list.map((entry) => (entry.id === id ? updated : entry)));
+      return updated;
+    }),
+    refreshEligibility: (id) => guard(async () => {
+      const data = await api.refreshEligibility(id);
+      if (id === targetKeyRef.current) setEligibility(data);
+      return data;
+    }),
+    install: (consoleId, packages) => guard(async () => {
+      const result = await api.install(consoleId, packages.map((pkg) => pkg.id));
+      const count = result.jobs.length;
+      if (count) toast(`${count} package${count === 1 ? '' : 's'} added to install queue`, 'success');
+      if (result.skipped.length) toast(`${result.skipped.length} skipped: ${result.skipped[0].reason}`, 'info');
+      api.installs().then((data) => setInstalls(data.jobs)).catch(() => {});
+      return result;
+    }),
+    cancelInstall: (id) => guard(() => api.cancelInstall(id)),
+    retryInstall: (id) => guard(() => api.retryInstall(id)),
+    removeInstall: (id) => guard(async () => {
+      await api.removeInstall(id);
+      setInstalls((list) => list.filter((job) => job.id !== id));
+    }),
+    clearInstalls: () => guard(async () => {
+      await api.clearInstalls();
+      setInstalls((list) => list.filter((job) => !FINISHED_STATES.has(job.state)));
+    }),
+  }), [guard, toast]);
+
+  const pendingInstalls = useMemo(() => installs.filter((job) => PENDING_STATES.has(job.state)), [installs]);
+
+  const value = useMemo(() => ({
+    ready, connected, meta, settings, library, consoles, installs, pendingInstalls,
+    target, setTargetId,
+    eligibility: target && eligibility?.consoleId === target.id ? eligibility : null,
+    toasts, toast,
+    ...actions,
+  }), [ready, connected, meta, settings, library, consoles, installs, pendingInstalls, target, setTargetId, eligibility, toasts, toast, actions]);
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}

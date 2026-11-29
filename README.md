@@ -1,0 +1,187 @@
+# PKG Shelf
+
+A self-hosted library for PS4 and PS5 games in FPKG format. Point it at the folders that
+hold your `.pkg` files, register your consoles by IP address, and install any game, update
+or DLC to a console from the browser.
+
+PKG Shelf is built on [PKG Manager](https://github.com/itsPLK/ps5-pkg-manager) by itsPLK:
+
+- **Metadata** is read with PKG Manager's own parser (`pkg_parser.c`, compiled to
+  WebAssembly), so titles, versions, package types and icons match what PKG Manager shows.
+- **Installs** use PKG Manager's *Direct Install* method. The package is streamed from the
+  server to the console over the network; nothing is copied to USB and the console needs no
+  extra storage for a staging copy.
+- **The interface** follows PKG Manager's design, with a dot-matrix layer on top.
+
+| | |
+|:---:|:---:|
+| **Library**<br>![Library](docs/screenshots/18-library.webp) | **Title, metadata and packages**<br>![Title](docs/screenshots/26-title-not-installed.webp) |
+| **Installation progress and queue**<br>![Installs](docs/screenshots/35-installs-active.webp) | **Consoles**<br>![Consoles](docs/screenshots/14-consoles.webp) |
+
+Every page and state is in [docs/screenshots](docs/screenshots).
+
+## Features
+
+- Library grid with square cover art, search, PS4/PS5 filter and sorting.
+- Titles group their base package, updates and DLC. Open one to see its metadata and every
+  package available for it.
+- Any number of consoles, registered by IP address. Each shows whether PKG Manager answers,
+  its version and free space on internal, M.2 and USB extended storage.
+- Per-console state: installed badges, "new update" and "new DLC" markers, and the reason
+  when something cannot be installed (base missing, same or newer version installed, ...).
+- Install queue per console with live progress, speed, remaining time, cancel and retry.
+  Consoles install in parallel; packages for one console run one after another, and a base
+  is always sent before its own update or DLC.
+- Installs run on the server. Close the browser and they carry on.
+- Works on phones.
+
+## Requirements
+
+- Node.js 22.12 or newer on the machine that holds the packages. No database, no native
+  modules.
+- A PS5 running PKG Manager 1.5 or newer. PS4 packages install on a PS5 through PKG Manager
+  as well; the PS4 console itself is not supported by PKG Manager.
+- The server and the consoles on the same network. The server opens connections to the
+  console (ports 8844 and 18842); the console never connects back.
+
+## Quick start
+
+```sh
+git clone <this repository> pkg-shelf && cd pkg-shelf
+npm install
+npm run build        # builds the web interface into web/dist
+npm start -- --library /path/to/your/pkgs
+```
+
+Open `http://<server>:8833`. Then:
+
+1. **Settings**: add more library folders if you need to. Sub-folders are scanned.
+2. **Consoles**: start PKG Manager on the PS5, choose *Add console* and enter its IP address.
+3. **Library**: open a title and press *Install*.
+
+### Options
+
+| Flag | Environment | Default | |
+| --- | --- | --- | --- |
+| `--host` | `PKGSHELF_HOST` | `0.0.0.0` | Address to listen on |
+| `--port` | `PKGSHELF_PORT` | `8833` | Port to listen on |
+| `--data` | `PKGSHELF_DATA` | `./data` | Settings, catalogue cache, icons, install history |
+| `--library` | `PKGSHELF_LIBRARY` | | Library folder added on first start (repeatable) |
+
+### Running as a service
+
+```ini
+# /etc/systemd/system/pkg-shelf.service
+[Unit]
+Description=PKG Shelf
+After=network-online.target
+
+[Service]
+User=pkgshelf
+WorkingDirectory=/opt/pkg-shelf
+ExecStart=/usr/bin/node server/index.js --data /var/lib/pkg-shelf
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+The service user needs read access to the library folders and write access to the data
+folder. Package files are only read.
+
+## How installs work
+
+PKG Shelf does what PKG Manager's own web page does when you drop a file on *Direct
+Install*, except that the file comes from the server's disk:
+
+1. `POST /api/upload/check` asks the console whether the package can be installed.
+2. `POST /api/queue` adds a job to the console's install queue. A heartbeat keeps it alive.
+3. When the console selects the job, `POST /api/upload/init` opens a live session and the
+   package is pushed in 1 MiB segments over a WebSocket on port 18842. The console keeps a
+   small RAM window of the file and asks for the segments its installer needs next.
+4. `POST /api/queue/attach` starts the PS5 system installer once the header has arrived.
+5. The connection stays open until the console reports the job as finished.
+
+The segment scheduler (`server/installs/segmentSender.js`) is PKG Manager's file,
+unmodified, and passes its upstream tests here.
+
+The upload socket (`server/installs/wsclient.js`) is written for this one job. It hands
+each segment to the network as it comes off the disk, with no per-byte work, and it makes
+sure the console's small replies are acknowledged at once instead of after the usual TCP
+delay. Measured against PKG Manager's own server code, built and run on one machine with
+a 1 GiB package:
+
+| Upload socket | First pass | Segments the console asked for again | Total |
+| --- | --- | --- | --- |
+| Node's built-in WebSocket | 6.1 s | about 50 s | 56 s |
+| PKG Shelf's | 2.9 s | about 5 s | 8 s |
+
+The second column is the path the console uses after dropping data from its RAM window:
+it asks for one segment at a time, so every round trip counts. On a real network the link
+speed still sets the pace of the first pass.
+
+If PKG Shelf stops during an install, the console cancels that install on its own after a
+few seconds; the job shows as interrupted and can be retried. Queued jobs start again on
+the next launch.
+
+## The metadata parser
+
+`server/parser/vendor/pkg-manager/` holds unmodified copies of the parser sources from
+PKG Manager at a pinned commit. `server/parser/build.sh` compiles them to
+`server/parser/pkg_parser.wasm`, which is committed, so running PKG Shelf needs no compiler.
+The module runs in a worker thread and can read only the one file it was asked to parse.
+
+To rebuild after updating the vendored sources (needs `clang` and `wasm-ld`):
+
+```sh
+npm run build:parser
+npm test
+```
+
+## Limits
+
+- No sign-in. Anyone who can reach the port can browse the library and start installs, the
+  same trust model as PKG Manager itself. Keep it on your home network, or put it behind a
+  reverse proxy that adds authentication. Requests from other web origins are refused.
+- Multi-part packages (`.pkg.partN` files made with PKG Manager's `pkg_split.py` for disc
+  swapping) are not listed. Install those from USB or disc with PKG Manager.
+- One install at a time per console. That is how the console's installer works.
+
+## Development
+
+```sh
+npm test             # parser parity, sender, upload socket, mock console, end-to-end installs
+npm run dev          # server with auto-restart
+npm run dev:web      # Vite dev server for the interface, proxies /api to :8833
+npm run demo         # demo library + simulated consoles, no PS5 needed
+npm run screenshots  # regenerates docs/screenshots from the demo (needs a Chromium)
+```
+
+- `tools/mock-console.mjs` simulates the parts of PKG Manager that Direct Install touches:
+  the install queue, the live upload session with its RAM window, and the read pattern of
+  the PS5 system installer. It can hash everything it reads, which is how the end-to-end
+  tests prove that packages arrive intact.
+- `tools/make-fixtures.mjs` writes fictional packages that the real parser accepts. They
+  are sparse by default, so a "41 GB" game takes a few hundred KiB on disk.
+- `test/upstream-compat.test.mjs` goes one step further: it compiles the console-side
+  sources from a PKG Manager checkout (`ws_upload.c`, `ws_stream.c`, `stream_server.c`
+  and upstream's PS5 installer simulator) and lets PKG Shelf's uploader push packages
+  into them. It needs a C compiler and the checkout, so it runs on request:
+
+  ```sh
+  PKG_MANAGER_SRC=/path/to/ps5-pkg-manager npm run test:upstream
+  ```
+
+## Credits and license
+
+PKG Shelf is free software under the GNU General Public License v3.0 or later.
+
+- [PKG Manager](https://github.com/itsPLK/ps5-pkg-manager) by itsPLK (GPL-3.0): metadata
+  parser, direct install protocol and client logic, and the visual design this interface
+  builds on.
+- Typefaces: [Doto](https://github.com/oliverlalan/Doto), [Inter](https://rsms.me/inter/)
+  and [JetBrains Mono](https://www.jetbrains.com/lp/mono/), all under the SIL Open Font
+  License.
+
+PKG Shelf does not include, download or decrypt any game content. Use it with packages you
+have the right to install.

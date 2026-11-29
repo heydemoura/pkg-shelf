@@ -1,0 +1,223 @@
+// Wires the catalogue, console registry and install queue to the HTTP API.
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { JsonStore } from './store.js';
+import { Router, EventHub, HttpError, sendJson, sendFile, serveStatic, assertSameOrigin } from './http.js';
+import { Library } from './library/library.js';
+import { ConsoleRegistry } from './consoles/registry.js';
+import { InstallManager } from './installs/manager.js';
+import { createPkgParser, UPSTREAM } from './parser/index.js';
+
+const SCAN_INTERVALS = [0, 5, 10, 30, 60, 360, 1440];
+
+async function normalizeLibraryPaths(input) {
+  if (!Array.isArray(input)) throw new HttpError(400, 'libraryPaths must be a list of folders');
+  if (input.length > 32) throw new HttpError(400, 'Too many library folders');
+  const result = [];
+  for (const raw of input) {
+    if (typeof raw !== 'string' || !raw.trim()) throw new HttpError(400, 'Folder paths must be text');
+    if (!path.isAbsolute(raw.trim())) throw new HttpError(400, `Use an absolute path: ${raw}`);
+    const folder = path.resolve(raw.trim());
+    let stat = null;
+    try { stat = await fs.promises.stat(folder); } catch {}
+    if (!stat?.isDirectory()) throw new HttpError(400, `Folder not found: ${folder}`);
+    if (!result.includes(folder)) result.push(folder);
+  }
+  return result;
+}
+
+async function browseFolder(requested) {
+  const folder = path.resolve(requested || os.homedir());
+  let handle;
+  try {
+    handle = await fs.promises.opendir(folder);
+  } catch (error) {
+    throw new HttpError(error.code === 'ENOENT' ? 404 : 400, error.code === 'EACCES' ? 'No permission to read this folder' : `Cannot open ${folder}`);
+  }
+  const folders = [];
+  let packages = 0;
+  for await (const entry of handle) {
+    if (entry.name.startsWith('.')) continue;
+    let directory = entry.isDirectory();
+    if (entry.isSymbolicLink()) {
+      try { directory = (await fs.promises.stat(path.join(folder, entry.name))).isDirectory(); } catch { continue; }
+    }
+    if (directory) folders.push({ name: entry.name, path: path.join(folder, entry.name) });
+    else if (/\.pkg$/i.test(entry.name)) packages++;
+    if (folders.length >= 2000) break;
+  }
+  folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  const parent = path.dirname(folder);
+  return { path: folder, parent: parent === folder ? null : parent, folders, packages };
+}
+
+// `overrides.parser` lets tests and tools wrap or replace the package parser.
+export async function createApp(config, overrides = {}) {
+  fs.mkdirSync(config.dataDir, { recursive: true });
+  const settings = new JsonStore(path.join(config.dataDir, 'settings.json'), { libraryPaths: [], scanIntervalMinutes: 10 });
+  if (!settings.data.libraryPaths.length && config.initialLibraryPaths?.length) {
+    settings.data.libraryPaths = [...new Set(config.initialLibraryPaths)];
+    settings.touch();
+  }
+
+  const parser = overrides.parser || await createPkgParser();
+  const library = new Library({ dataDir: config.dataDir, parser, parserInfo: UPSTREAM, settings });
+  const consoles = new ConsoleRegistry({ dataDir: config.dataDir, library });
+  const installs = new InstallManager({ dataDir: config.dataDir, library, consoles });
+  const hub = new EventHub();
+  hub.onAudience = (present) => consoles.setWatched(present);
+
+  let progressTimer = null;
+  library.on('change', () => hub.send('library', library.status()));
+  library.on('progress', () => {
+    if (progressTimer) return;
+    progressTimer = setTimeout(() => {
+      progressTimer = null;
+      hub.send('library', library.status());
+    }, 250);
+    progressTimer.unref();
+  });
+  consoles.on('change', () => hub.send('consoles', consoles.list()));
+  consoles.on('eligibility', (consoleId) => hub.send('eligibility', { consoleId }));
+  installs.on('change', () => hub.send('installs', installs.list()));
+  installs.on('progress', (patches) => hub.send('progress', patches));
+
+  const router = new Router();
+  router.get('/api/meta', () => ({
+    name: 'PKG Shelf',
+    version: config.version,
+    parser: UPSTREAM,
+    scanIntervals: SCAN_INTERVALS,
+  }));
+
+  // ---- library -------------------------------------------------------------
+  router.get('/api/library', () => library.snapshot());
+  router.post('/api/library/scan', () => {
+    library.requestScan();
+    return library.status();
+  });
+  router.get('/api/icons/:name', async ({ req, res, params }) => {
+    const file = library.iconFile(params.name.replace(/\.png$/, ''));
+    if (!file || !await sendFile(req, res, file, { immutable: true, type: 'image/png' })) throw new HttpError(404, 'Icon not found');
+  });
+
+  // ---- settings ------------------------------------------------------------
+  const settingsView = () => ({ libraryPaths: settings.data.libraryPaths, scanIntervalMinutes: settings.data.scanIntervalMinutes });
+  router.get('/api/settings', settingsView);
+  router.put('/api/settings', async ({ body }) => {
+    if (body.libraryPaths !== undefined) settings.data.libraryPaths = await normalizeLibraryPaths(body.libraryPaths);
+    if (body.scanIntervalMinutes !== undefined) {
+      const minutes = Number(body.scanIntervalMinutes);
+      if (!SCAN_INTERVALS.includes(minutes)) throw new HttpError(400, 'Unsupported scan interval');
+      settings.data.scanIntervalMinutes = minutes;
+    }
+    settings.touch();
+    library.settingsChanged();
+    return settingsView();
+  });
+  router.get('/api/fs', ({ query }) => browseFolder(query.get('path')));
+
+  // ---- consoles ------------------------------------------------------------
+  router.get('/api/consoles', () => consoles.list());
+  router.post('/api/consoles', ({ body }) => consoles.create(body));
+  router.post('/api/consoles/probe', ({ body }) => consoles.probe(body));
+  router.put('/api/consoles/:id', ({ params, body }) => consoles.update(params.id, body));
+  router.delete('/api/consoles/:id', ({ params }) => {
+    consoles.remove(params.id);
+    return { ok: true };
+  });
+  router.post('/api/consoles/:id/refresh', async ({ params }) => {
+    consoles.get(params.id);
+    await consoles.refresh(params.id);
+    consoles.refreshEligibility(params.id);
+    return consoles.get(params.id);
+  });
+  router.get('/api/consoles/:id/eligibility', ({ params }) => consoles.eligibility(params.id));
+  router.post('/api/consoles/:id/eligibility/refresh', ({ params }) => {
+    consoles.refreshEligibility(params.id);
+    return consoles.eligibility(params.id);
+  });
+
+  // ---- installs ------------------------------------------------------------
+  router.get('/api/installs', () => ({ jobs: installs.list() }));
+  router.post('/api/installs', ({ body }) => installs.enqueue(String(body.consoleId || ''), body.packageIds));
+  router.post('/api/installs/clear', () => {
+    installs.clearFinished();
+    return { ok: true };
+  });
+  router.post('/api/installs/:id/cancel', ({ params }) => {
+    installs.cancel(params.id);
+    return { ok: true };
+  });
+  router.post('/api/installs/:id/retry', ({ params }) => {
+    installs.retry(params.id);
+    return { ok: true };
+  });
+  router.delete('/api/installs/:id', ({ params }) => {
+    installs.remove(params.id);
+    return { ok: true };
+  });
+
+  router.get('/api/events', ({ req, res }) => {
+    hub.attach(req, res, [
+      ['library', library.status()],
+      ['consoles', consoles.list()],
+      ['installs', installs.list()],
+    ]);
+  });
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    try {
+      if (url.pathname.startsWith('/api/')) {
+        assertSameOrigin(req);
+        if (!await router.handle(req, res, url)) throw new HttpError(404, 'Not found');
+        return;
+      }
+      if (await serveStatic(req, res, url, config.webDir)) return;
+      if (!fs.existsSync(path.join(config.webDir, 'index.html'))) {
+        res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('PKG Shelf is running, but the web UI has not been built yet. Run "npm run build" and reload.\n');
+        return;
+      }
+      throw new HttpError(404, 'Not found');
+    } catch (error) {
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      const status = error instanceof HttpError ? error.status : 500;
+      if (status === 500) console.error(`[http] ${req.method} ${url.pathname}: ${error.stack || error.message}`);
+      sendJson(res, status, { error: status === 500 ? 'Internal error' : error.message });
+    }
+  });
+
+  return {
+    server, library, consoles, installs, settings,
+    async listen() {
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(config.port, config.host, resolve);
+      });
+      library.start();
+      consoles.start();
+      installs.start();
+      library.on('change', () => {
+        if (!library.scan.scanning) void library.collectIcons(installs.referencedIcons());
+      });
+      return server.address();
+    },
+    async close() {
+      hub.close();
+      await installs.stop();
+      consoles.stop();
+      await library.stop();
+      settings.flushSync();
+      await parser.close().catch(() => {});
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
