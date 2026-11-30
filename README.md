@@ -33,6 +33,8 @@ Every page and state is in [docs/screenshots](docs/screenshots).
   Consoles install in parallel; packages for one console run one after another, and a base
   is always sent before its own update or DLC.
 - Installs run on the server. Close the browser and they carry on.
+- Download any package file (base, update, DLC) through the browser from its title page,
+  under its own name. Downloads can be paused and resumed (HTTP byte ranges).
 - Uninstall a game from a console (with its update and DLC) from its title page. See
   [docs/uninstall.md](docs/uninstall.md).
 - Trophy collection: every console user's PS5 trophy lists and progress, read from the

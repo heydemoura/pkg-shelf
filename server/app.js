@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { JsonStore } from './store.js';
-import { Router, EventHub, HttpError, sendJson, sendFile, serveStatic, assertSameOrigin } from './http.js';
+import { Router, EventHub, HttpError, sendJson, sendFile, sendDownload, serveStatic, assertSameOrigin } from './http.js';
 import { Library } from './library/library.js';
 import { ConsoleRegistry } from './consoles/registry.js';
 import { InstallManager } from './installs/manager.js';
@@ -134,6 +134,16 @@ export async function createApp(config, overrides = {}) {
     const file = trophies.iconFile(params.name.replace(/\.png$/, ''));
     if (!file || !await sendFile(req, res, file, { immutable: true, type: 'image/png' })) throw new HttpError(404, 'Icon not found');
   });
+
+  // The package file itself, for saving through the browser. Only files on
+  // the shelf, by package ID: never a path from the request.
+  const download = async ({ req, res, params }) => {
+    const pkg = library.get(params.id);
+    if (!pkg) throw new HttpError(404, 'Package not found');
+    await sendDownload(req, res, pkg.path, pkg.filename);
+  };
+  router.get('/api/packages/:id/download', download);
+  router.add('HEAD', '/api/packages/:id/download', download);
 
   router.get('/api/icons/:name', async ({ req, res, params }) => {
     const file = library.iconFile(params.name.replace(/\.png$/, ''));

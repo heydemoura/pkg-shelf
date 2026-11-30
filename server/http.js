@@ -141,6 +141,91 @@ export async function sendFile(req, res, file, { immutable = false, type } = {})
 
 // Serves the built web UI. Unknown paths fall back to index.html so client-side
 // routes such as /installs survive a reload.
+// A file as a download, for package files of any size: streamed in 1 MiB
+// reads, with one byte range per request so browsers can pause and resume
+// (Range, If-Range), and HEAD.
+export async function sendDownload(req, res, file, name) {
+  let stat;
+  try {
+    stat = await fs.promises.stat(file);
+    if (!stat.isFile()) throw new Error('not a file');
+  } catch {
+    throw new HttpError(404, 'The package file is no longer on the disk');
+  }
+  const size = stat.size;
+  const etag = `"${size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+  const modified = stat.mtime.toUTCString();
+  const headers = {
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': contentDisposition(name),
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'no-store',
+    ETag: etag,
+    'Last-Modified': modified,
+  };
+  let start = 0;
+  let end = size - 1;
+  let status = 200;
+  // If-Range: resume only if the file is still the one the browser started.
+  const ifRange = req.headers['if-range'];
+  if (req.headers.range && (!ifRange || ifRange === etag || ifRange === modified)) {
+    const range = parseRange(req.headers.range, size);
+    if (range === 'unsatisfiable') {
+      res.writeHead(416, { 'Content-Range': `bytes */${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': 0 });
+      res.end();
+      return;
+    }
+    if (range) {
+      [start, end] = range;
+      status = 206;
+      headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+    }
+  }
+  headers['Content-Length'] = size ? end - start + 1 : 0;
+  res.writeHead(status, headers);
+  if (req.method === 'HEAD' || !size) {
+    res.end();
+    return;
+  }
+  await new Promise((resolve) => {
+    const stream = fs.createReadStream(file, { start, end, highWaterMark: 1024 * 1024 });
+    stream.on('error', () => {
+      res.destroy();
+      resolve();
+    });
+    res.on('close', () => {
+      stream.destroy();
+      resolve();
+    });
+    stream.pipe(res);
+  });
+}
+
+// One range of bytes. Several ranges or a malformed header mean the whole
+// file (allowed by RFC 9110); a range past the end can't be served.
+export function parseRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(header).trim());
+  if (!match || (!match[1] && !match[2])) return null;
+  if (!match[1]) {
+    const length = Number(match[2]);
+    if (!length || !size) return 'unsatisfiable';
+    return [Math.max(0, size - length), size - 1];
+  }
+  const start = Number(match[1]);
+  const end = match[2] ? Number(match[2]) : size - 1;
+  if (match[2] && end < start) return null;
+  if (start >= size) return 'unsatisfiable';
+  return [start, Math.min(end, size - 1)];
+}
+
+// The file's own name: as is for browsers that read filename* (RFC 6266),
+// and an ASCII stand-in for the others.
+export function contentDisposition(name) {
+  const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 export async function serveStatic(req, res, url, webDir) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   let relative;

@@ -62,4 +62,6 @@ export const api = {
 };
 
 export const iconUrl = (hash) => (hash ? `/api/icons/${hash}.png` : null);
+// The package file itself (server: sendDownload), saved by the browser under its own name.
+export const downloadUrl = (packageId) => `/api/packages/${encodeURIComponent(packageId)}/download`;
 export const trophyIconUrl = (hash) => (hash ? `/api/trophy-icons/${hash}.png` : null);

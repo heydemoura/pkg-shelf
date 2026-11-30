@@ -408,6 +408,50 @@ test('uninstalling refuses what it cannot do safely and reports what the console
   stack.console.resume();
 });
 
+test('a package downloads through the browser: whole, resumed by range, under its own name', async (t) => {
+  const stack = await startStack(t, { registerConsole: false });
+  const pkg = stack.pkg(stack.data, 'base');
+  const size = stack.built.base.size;
+  const url = `${stack.base}/api/packages/${pkg.id}/download`;
+  const sha256 = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
+
+  const whole = await fetch(url);
+  assert.equal(whole.status, 200);
+  assert.equal(whole.headers.get('content-type'), 'application/octet-stream');
+  assert.equal(whole.headers.get('content-disposition'), `attachment; filename="base.pkg"; filename*=UTF-8''base.pkg`);
+  assert.equal(whole.headers.get('accept-ranges'), 'bytes');
+  assert.equal(Number(whole.headers.get('content-length')), size);
+  const body = Buffer.from(await whole.arrayBuffer());
+  assert.equal(sha256(body), stack.built.base.sha256, 'the bytes of the file on disk');
+
+  const part = await fetch(url, { headers: { Range: 'bytes=1048570-1048585' } }); // across a 1 MiB read
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), `bytes 1048570-1048585/${size}`);
+  assert.deepEqual(Buffer.from(await part.arrayBuffer()), body.subarray(1048570, 1048586));
+  const rest = await fetch(url, { headers: { Range: `bytes=${size - 5000}-` } });
+  assert.deepEqual([rest.status, Buffer.from(await rest.arrayBuffer())], [206, body.subarray(size - 5000)]);
+  const tail = await fetch(url, { headers: { Range: 'bytes=-10' } });
+  assert.deepEqual(Buffer.from(await tail.arrayBuffer()), body.subarray(size - 10));
+  const past = await fetch(url, { headers: { Range: `bytes=${size}-` } });
+  assert.deepEqual([past.status, past.headers.get('content-range')], [416, `bytes */${size}`]);
+
+  // If-Range: resume only if the file is the one the download started with.
+  const etag = whole.headers.get('etag');
+  const same = await fetch(url, { headers: { Range: 'bytes=0-9', 'If-Range': etag } });
+  assert.deepEqual([same.status, Number(same.headers.get('content-length'))], [206, 10]);
+  const changed = await fetch(url, { headers: { Range: 'bytes=0-9', 'If-Range': '"something-else"' } });
+  assert.deepEqual([changed.status, Number(changed.headers.get('content-length'))], [200, size]);
+  await changed.body.cancel();
+
+  const head = await fetch(url, { method: 'HEAD' });
+  assert.deepEqual([head.status, Number(head.headers.get('content-length')), (await head.arrayBuffer()).byteLength], [200, size, 0]);
+
+  assert.deepEqual(await stack.api('GET', '/api/packages/nope/download'), { status: 404, body: { error: 'Package not found' } });
+  fs.rmSync(stack.built.update.path);
+  const gone = await stack.api('GET', `/api/packages/${stack.pkg(stack.data, 'update').id}/download`);
+  assert.deepEqual(gone, { status: 404, body: { error: 'The package file is no longer on the disk' } });
+});
+
 test('the API refuses bad input and requests from other origins', async (t) => {
   const stack = await startStack(t);
   const id = stack.pkg(stack.data, 'ps4').id;
