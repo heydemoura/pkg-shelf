@@ -11,8 +11,11 @@ import { InstallManager } from './installs/manager.js';
 import { createPkgParser, UPSTREAM } from './parser/index.js';
 import { TrophyCollector } from './trophies/collector.js';
 import { Uninstaller } from './uninstall/index.js';
+import { Auth } from './auth.js';
 
 const SCAN_INTERVALS = [0, 5, 10, 30, 60, 360, 1440];
+// API routes that work without a session when a password is set.
+const OPEN_ROUTES = new Set(['/api/auth', '/api/auth/login', '/api/auth/logout']);
 // Automatic trophy sync, in minutes (0 = only when asked).
 const TROPHY_SYNC_INTERVALS = [0, 5, 15, 30, 60];
 
@@ -75,6 +78,9 @@ export async function createApp(config, overrides = {}) {
   // Installs queued while a console uninstalls a game wait for it to finish.
   installs.hold = (consoleId) => uninstaller.running(consoleId);
   const hub = new EventHub();
+  const auth = new Auth({ dataDir: config.dataDir, ...overrides.auth });
+  // A new or removed password ends every live stream; other browsers then have to sign in again.
+  auth.onChange = () => hub.drop();
   hub.onAudience = (present) => consoles.setWatched(present);
 
   let progressTimer = null;
@@ -106,6 +112,13 @@ export async function createApp(config, overrides = {}) {
     scanIntervals: SCAN_INTERVALS,
     trophySyncIntervals: TROPHY_SYNC_INTERVALS,
   }));
+
+  // ---- password (see auth.js) ---------------------------------------------------
+  router.get('/api/auth', ({ req, res }) => auth.status(req, res));
+  router.post('/api/auth/login', ({ req, res, body }) => auth.login(req, res, body.password));
+  router.post('/api/auth/logout', ({ req, res }) => auth.logout(req, res));
+  router.put('/api/auth/password', ({ req, res, body }) => auth.setPassword(req, res, body));
+  router.post('/api/auth/password/remove', ({ req, res, body }) => auth.removePassword(req, res, body));
 
   // ---- library -------------------------------------------------------------
   router.get('/api/library', () => library.snapshot());
@@ -214,6 +227,8 @@ export async function createApp(config, overrides = {}) {
     try {
       if (url.pathname.startsWith('/api/')) {
         assertSameOrigin(req);
+        // With a password set, only the sign-in calls work without a session.
+        if (!OPEN_ROUTES.has(url.pathname) && !auth.check(req)) throw new HttpError(401, 'Password required');
         if (!await router.handle(req, res, url)) throw new HttpError(404, 'Not found');
         return;
       }
@@ -230,6 +245,7 @@ export async function createApp(config, overrides = {}) {
         return;
       }
       const status = error instanceof HttpError ? error.status : 500;
+      if (error.extra?.retryAfter) res.setHeader('Retry-After', String(error.extra.retryAfter));
       if (status === 500) console.error(`[http] ${req.method} ${url.pathname}: ${error.stack || error.message}`);
       sendJson(res, status, { error: status === 500 ? 'Internal error' : error.message });
     }

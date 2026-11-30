@@ -17,16 +17,21 @@ Usage: pkg-shelf [options]
   --library <dir>    Add a library folder on first start (repeatable)
                                                      (PKGSHELF_LIBRARY, separated by "${path.delimiter}")
   --web <dir>        Serve the web UI from this folder (default web/dist)
+  --clear-password   Remove the password (if you forgot it) and exit
   -h, --help         Show this help
 `;
 
 export function loadConfig(argv = process.argv.slice(2), env = process.env) {
-  const flags = { library: [] };
+  const flags = { library: [], clearPassword: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '-h' || arg === '--help') {
       process.stdout.write(HELP);
       process.exit(0);
+    }
+    if (arg === '--clear-password') {
+      flags.clearPassword = true;
+      continue;
     }
     const match = /^--(host|port|data|library|web)(?:=(.*))?$/.exec(arg);
     if (!match) throw new Error(`Unknown option: ${arg}\n\n${HELP}`);
@@ -45,5 +50,6 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env) {
     webDir: path.resolve(flags.web ?? path.join(PROJECT_ROOT, 'web', 'dist')),
     initialLibraryPaths: [...flags.library, ...envLibrary].map((entry) => path.resolve(entry)),
     version: PACKAGE.version,
+    clearPassword: flags.clearPassword,
   };
 }

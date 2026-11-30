@@ -1,7 +1,7 @@
 // Application state: one context fed by the REST API plus a server-sent-events
 // stream, so every open tab follows scans, console status and installs live.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { api } from './api.js';
+import { api, locked } from './api.js';
 import { FINISHED_STATES, PENDING_STATES } from './titles.js';
 
 const AppContext = createContext(null);
@@ -127,6 +127,8 @@ export function AppProvider({ children }) {
         setConnected(false);
         // EventSource retries by itself unless the server answered with an error.
         if (source.readyState === EventSource.CLOSED && !closed) {
+          // A refused stream can mean the session ended: then show the login screen.
+          api.auth().then((state) => { if (state.enabled && !state.authenticated) locked(); }).catch(() => {});
           clearTimeout(retry);
           retry = setTimeout(connect, 2000);
         }

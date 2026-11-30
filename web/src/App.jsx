@@ -9,6 +9,7 @@ import InstallsView from './views/InstallsView.jsx';
 import ConsolesView from './views/ConsolesView.jsx';
 import TrophiesView from './views/TrophiesView.jsx';
 import SettingsView from './views/SettingsView.jsx';
+import { AuthGate } from './views/LoginView.jsx';
 
 function Screen() {
   const { path } = useRouter();
@@ -66,9 +67,11 @@ function Shell() {
 export default function App() {
   return (
     <RouterProvider>
-      <AppProvider>
-        <Shell />
-      </AppProvider>
+      <AuthGate>
+        <AppProvider>
+          <Shell />
+        </AppProvider>
+      </AuthGate>
     </RouterProvider>
   );
 }
