@@ -14,6 +14,20 @@ export class HttpError extends Error {
 
 const MAX_BODY = 1024 * 1024;
 
+// The address a request came from. Behind a reverse proxy listed in
+// --trust-proxy, every connection comes from the proxy, so the visitor is the
+// last X-Forwarded-For entry: the one the proxy itself added. Entries before
+// it could be made up by the visitor, and the header means nothing when the
+// connection doesn't come from a trusted proxy.
+export function clientAddress(req, trustedProxies = []) {
+  const peer = plainAddress(req.socket?.remoteAddress || '');
+  if (!trustedProxies.includes(peer)) return peer;
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',').map((entry) => entry.trim()).filter(Boolean);
+  return plainAddress(forwarded[forwarded.length - 1] || peer);
+}
+
+const plainAddress = (address) => address.replace(/^::ffff:/i, '');
+
 async function readJson(req) {
   const chunks = [];
   let size = 0;

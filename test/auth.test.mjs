@@ -15,13 +15,13 @@ const OPEN = { enabled: false, authenticated: true, role: 'admin', guestEnabled:
 const ADMIN = { enabled: true, authenticated: true, role: 'admin', guestEnabled: false };
 const LOCKED = { enabled: true, authenticated: false, role: null };
 
-async function start(t, dataDir) {
+async function start(t, dataDir, extra = {}) {
   const dir = dataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'pkgshelf-auth-'));
   const webDir = path.join(dir, 'web');
   fs.mkdirSync(webDir, { recursive: true });
   fs.writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><title>PKG Shelf</title>');
   fs.writeFileSync(path.join(webDir, 'manifest.webmanifest'), '{}');
-  const app = await createApp({ host: '127.0.0.1', port: 0, dataDir: path.join(dir, 'data'), webDir, initialLibraryPaths: [], version: 'test' }, { auth: { hash: CHEAP_HASH } });
+  const app = await createApp({ host: '127.0.0.1', port: 0, dataDir: path.join(dir, 'data'), webDir, initialLibraryPaths: [], version: 'test', ...extra }, { auth: { hash: CHEAP_HASH } });
   await app.listen();
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const call = async (method, route, { body, cookie, headers = {} } = {}) => {
@@ -100,6 +100,24 @@ test('wrong passwords are refused, then slowed down; the right one gives a sessi
   assert.equal((await call('GET', '/api/library', { cookie: right.cookie })).status, 200);
   const out = await call('POST', '/api/auth/logout', { cookie: right.cookie });
   assert.match(out.setCookie, /^pkgshelf_session=; Path=\/; Max-Age=0;/);
+});
+
+test('behind a trusted proxy, wrong passwords are counted per visitor', async (t) => {
+  // The test connects from 127.0.0.1, standing in for the proxy.
+  const behind = await start(t, undefined, { trustProxy: ['127.0.0.1'] });
+  await behind.call('PUT', '/api/auth/password', { body: { password: 'open sesame' } });
+  const from = (address) => ({ headers: { 'X-Forwarded-For': address } });
+  for (let i = 0; i < 6; i++) await behind.call('POST', '/api/auth/login', { body: { password: `guess ${i}` }, ...from('203.0.113.7') });
+  assert.equal((await behind.call('POST', '/api/auth/login', { body: { password: 'open sesame' }, ...from('203.0.113.7') })).status, 429, 'the guesser waits');
+  assert.equal((await behind.call('POST', '/api/auth/login', { body: { password: 'open sesame' }, ...from('198.51.100.9') })).status, 200, 'another visitor does not');
+  // Only the entry the proxy added counts: a made-up one in front changes nothing.
+  assert.equal((await behind.call('POST', '/api/auth/login', { body: { password: 'open sesame' }, ...from('198.51.100.9, 203.0.113.7') })).status, 429);
+
+  // Without --trust-proxy the header means nothing: everyone here is 127.0.0.1.
+  const direct = await start(t);
+  await direct.call('PUT', '/api/auth/password', { body: { password: 'open sesame' } });
+  for (let i = 0; i < 6; i++) await direct.call('POST', '/api/auth/login', { body: { password: `guess ${i}` }, ...from('203.0.113.7') });
+  assert.equal((await direct.call('POST', '/api/auth/login', { body: { password: 'open sesame' }, ...from('198.51.100.9') })).status, 429, 'a made-up address does not dodge the brake');
 });
 
 test('changing the password needs the current one and signs every other browser out', async (t) => {
