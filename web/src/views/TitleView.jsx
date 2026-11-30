@@ -7,7 +7,7 @@ import { Link, useRouter } from '../lib/router.jsx';
 import { canQueue, disabledLabel, groupTitles, isQueued, PENDING_STATES } from '../lib/titles.js';
 import { formatBytes, formatDate, formatVersion, plural, sdkHex, isOutdated, tooOldText } from '../lib/format.js';
 import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
-import { Banner, Button, Chip, Cover, EmptyState, Icon, Modal, PlatformBadge } from '../components/ui.jsx';
+import { Banner, Button, Chip, Cover, DownloadLink, EmptyState, Icon, Modal, PlatformBadge } from '../components/ui.jsx';
 import { consoleTone } from '../components/layout.jsx';
 import { TitleTrophies } from '../components/trophies.jsx';
 import { setIdForTitle } from '../lib/trophies.js';
@@ -73,10 +73,13 @@ function PackageRow({ pkg, noun, tone, title, actions }) {
           ) : null}
         </div>
       </div>
-      <Button tone={palette[2]} disabled={state.disabled} onClick={() => run([pkg])} className="sm:shrink-0 font-bold">
-        {state.queued && <Led tone="#a1a1aa" pulse />}
-        {state.label}
-      </Button>
+      <div className="flex items-stretch gap-2.5 sm:shrink-0">
+        <Button tone={palette[2]} disabled={state.disabled} onClick={() => run([pkg])} className="flex-1 sm:flex-none font-bold">
+          {state.queued && <Led tone="#a1a1aa" pulse />}
+          {state.label}
+        </Button>
+        <DownloadLink pkg={pkg} compact />
+      </div>
     </div>
   );
 }
@@ -99,9 +102,12 @@ function DlcCard({ pkg, actions }) {
           <p className="text-[11px] text-amber-400 mt-1 truncate" title={state.reason || pkg.install_disabled_reason}>• {state.reason || pkg.install_disabled_reason}</p>
         ) : null}
       </div>
-      <Button tone="emerald" size="sm" disabled={state.disabled} onClick={() => actions.run([pkg])} className="mt-3 w-full font-bold !py-2 !text-xs sm:!text-sm">
-        {state.label}
-      </Button>
+      <div className="mt-3 flex items-stretch gap-2">
+        <Button tone="emerald" size="sm" disabled={state.disabled} onClick={() => actions.run([pkg])} className="flex-1 min-w-0 font-bold !py-2 !text-xs sm:!text-sm">
+          {state.label}
+        </Button>
+        <DownloadLink pkg={pkg} size="sm" compact />
+      </div>
     </div>
   );
 }
@@ -205,7 +211,9 @@ function FilesTable({ items }) {
   const rows = [...items].sort((a, b) => (order[a.pkg_type] ?? 3) - (order[b.pkg_type] ?? 3) || a.filename.localeCompare(b.filename));
   const tone = { base: 'blue', update: 'purple', dlc: 'emerald' };
   return (
-    <div className="rounded bg-ps-card border border-white/10 overflow-x-auto">
+    // relative: the box must contain its absolutely placed pieces (the sr-only
+    // header) for its scrolling to clip them; otherwise phones scroll sideways.
+    <div className="relative rounded bg-ps-card border border-white/10 overflow-x-auto">
       <table className="w-full text-left text-sm min-w-[640px]">
         <thead>
           <tr className="font-dot text-[13px] uppercase text-zinc-500 border-b border-white/10">
@@ -214,6 +222,7 @@ function FilesTable({ items }) {
             <th className="px-4 py-3 font-black">Content ID</th>
             <th className="px-4 py-3 font-black text-right">Size</th>
             <th className="px-4 py-3 font-black">File</th>
+            <th className="px-4 py-3 font-black"><span className="sr-only">Download</span></th>
           </tr>
         </thead>
         <tbody className="font-mono text-xs">
@@ -227,6 +236,7 @@ function FilesTable({ items }) {
                 <span className="block truncate text-zinc-200" title={pkg.filename}>{pkg.filename}</span>
                 <span className="block truncate text-zinc-600" title={pkg.path}>{pkg.path}</span>
               </td>
+              <td className="px-4 py-2.5 text-right"><DownloadLink pkg={pkg} size="sm" compact /></td>
             </tr>
           ))}
         </tbody>
@@ -349,6 +359,7 @@ export default function TitleView({ id }) {
                 </Button>
               </div>
             )}
+            {base && <DownloadLink pkg={base} size="sm" label={`Download base .pkg (${formatBytes(base.file_size)})`} className="w-full" />}
             <UninstallAction group={group} />
           </div>
         </div>

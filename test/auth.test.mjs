@@ -59,7 +59,7 @@ test('a password locks the API, while the page and its files stay public', async
   assert.deepEqual([set.status, set.body], [200, { enabled: true, authenticated: true }]);
   assert.match(set.setCookie, /^pkgshelf_session=[^;]+; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Strict$/, 'no Secure over plain http');
 
-  for (const route of ['/api/library', '/api/meta', '/api/settings', '/api/consoles', '/api/events', '/api/icons/abc', '/api/trophies']) {
+  for (const route of ['/api/library', '/api/meta', '/api/settings', '/api/consoles', '/api/events', '/api/icons/abc', '/api/trophies', '/api/packages/abc/download']) {
     const locked = await call('GET', route);
     assert.deepEqual([locked.status, locked.body], [401, { error: 'Password required' }], route);
   }

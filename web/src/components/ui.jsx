@@ -2,7 +2,8 @@
 // white focus frame, translucent white surfaces.
 import React, { useEffect, useRef, useState } from 'react';
 import { DotGlyph, Led } from './dot.jsx';
-import { iconUrl } from '../lib/api.js';
+import { downloadUrl, iconUrl } from '../lib/api.js';
+import { formatBytes } from '../lib/format.js';
 
 // ---- stroke icons (same drawing style as PKG Manager's inline SVGs) -----------
 const ICON_PATHS = {
@@ -10,6 +11,7 @@ const ICON_PATHS = {
   refresh: <><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" /><path d="M16 21h5v-5" /></>,
   search: <><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></>,
   sort: <path d="M3 6h18M6 12h12M10 18h4" />,
+  fileDown: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="12" y1="12" x2="12" y2="18" /><polyline points="9 15 12 18 15 15" /></>,
   lock: <><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></>,
   logout: <><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" y1="12" x2="9" y2="12" /></>,
   check: <polyline points="20 6 9 17 4 12" />,
@@ -66,6 +68,23 @@ export function Button({ tone = 'neutral', size = 'md', icon, children, classNam
       {icon && <Icon name={icon} className={size === 'lg' ? 'w-5 h-5' : 'w-4 h-4'} />}
       {children}
     </button>
+  );
+}
+
+// Saves a package file through the browser. A link, not a button, so the
+// browser's own download handling (progress, pause, resume) takes over.
+export function DownloadLink({ pkg, size = 'md', tone = 'ghost', label = 'Download', compact = false, className = '' }) {
+  return (
+    <a
+      href={downloadUrl(pkg.id)}
+      download={pkg.filename}
+      title={`Download ${pkg.filename} (${formatBytes(pkg.file_size)})`}
+      aria-label={`Download ${pkg.filename}`}
+      className={`ps5-focus-item rounded font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap select-none cursor-pointer ${BUTTON_SIZES[size]} ${BUTTON_TONES[tone]} ${className}`}
+    >
+      <Icon name="fileDown" className={size === 'lg' ? 'w-5 h-5' : 'w-4 h-4'} />
+      {!compact && label}
+    </a>
   );
 }
 
