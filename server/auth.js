@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { JsonStore } from './store.js';
-import { HttpError } from './http.js';
+import { HttpError, clientAddress } from './http.js';
 
 const scrypt = promisify(crypto.scrypt);
 const COOKIE = 'pkgshelf_session';
@@ -61,10 +61,14 @@ export class Auth {
   #file;
   #failures = new Map(); // remote address -> { count, until, last }
   #hash;
+  #trustProxy;
   onChange = () => {};
 
-  constructor({ dataDir, hash = HASH }) {
+  // trustProxy: addresses of reverse proxies in front of PKG Shelf, so wrong
+  // passwords are counted per visitor instead of all as the proxy's.
+  constructor({ dataDir, hash = HASH, trustProxy = [] }) {
     this.#hash = hash;
+    this.#trustProxy = trustProxy;
     this.#file = path.join(dataDir, 'auth.json');
     this.#store = new JsonStore(this.#file, { password: null, guest: null, secret: '', guestSecret: '' });
     const data = this.#store.data;
@@ -187,7 +191,7 @@ export class Auth {
 
   // Which of `roles` the password belongs to; a wrong one counts towards the brake.
   async #confirm(req, password, roles, status, message) {
-    const address = req.socket?.remoteAddress || '';
+    const address = clientAddress(req, this.#trustProxy);
     const now = Date.now();
     let record = this.#failures.get(address);
     if (record && now - record.last > FORGET_AFTER_MS) {

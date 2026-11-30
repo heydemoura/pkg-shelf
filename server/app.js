@@ -90,7 +90,7 @@ export async function createApp(config, overrides = {}) {
   // Installs queued while a console uninstalls a game wait for it to finish.
   installs.hold = (consoleId) => uninstaller.running(consoleId);
   const hub = new EventHub({ allow: (role, event) => role !== 'guest' || GUEST_EVENTS.has(event) });
-  const auth = new Auth({ dataDir: config.dataDir, ...overrides.auth });
+  const auth = new Auth({ dataDir: config.dataDir, trustProxy: config.trustProxy || [], ...overrides.auth });
   // A new or removed password ends every live stream; other browsers then have to sign in again.
   auth.onChange = () => hub.drop();
   hub.onAudience = (present) => consoles.setWatched(present);
