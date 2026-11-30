@@ -1,15 +1,56 @@
-// Library folders, scan schedule, trophy sync and credits.
+// Library folders, scan schedule, trophy sync, game lengths and credits.
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { api, locked } from '../lib/api.js';
 import { plural, timeAgo } from '../lib/format.js';
 import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
-import { Banner, Button, Icon, IconButton, Modal, inputClass } from '../components/ui.jsx';
+import { Banner, Button, Icon, IconButton, Modal, Switch, inputClass } from '../components/ui.jsx';
 import { useInstall } from '../lib/install.js';
 import { useAuth } from '../lib/auth.jsx';
 
 const INTERVAL_LABEL = { 0: 'Only when I press Rescan', 5: 'Every 5 minutes', 10: 'Every 10 minutes', 30: 'Every 30 minutes', 60: 'Every hour', 360: 'Every 6 hours', 1440: 'Once a day' };
 const TROPHY_INTERVAL_LABEL = { 0: 'Only when I press Sync', 5: 'Every 5 minutes', 15: 'Every 15 minutes', 30: 'Every 30 minutes', 60: 'Every hour' };
+
+// How long to beat, from HowLongToBeat (server/hltb): on or off, and how far
+// the lookups for the shelf have come.
+function GameLengthSettings() {
+  const { settings, saveSettings, hltb } = useApp();
+  const on = settings.hltbEnabled !== false;
+  const status = hltb.status;
+  const missing = status ? status.checked - status.found : 0;
+  const paused = status?.pausedUntil > Date.now();
+  return (
+    <section className="space-y-4">
+      <SectionHeading tone="zinc">Game lengths</SectionHeading>
+      <div className="rounded bg-ps-card border border-white/10 divide-y divide-dotted divide-white/10">
+        <div className="p-4 sm:p-5 flex items-center justify-between gap-4">
+          <div>
+            <div className="text-sm font-semibold text-white">How long to beat</div>
+            <div className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+              Main Story, Main + Extras and Completionist times on each game's page, from{' '}
+              <a href="https://howlongtobeat.com" target="_blank" rel="noopener noreferrer" className="text-blue-300 hover:text-blue-200 underline underline-offset-2">HowLongToBeat</a>.
+              PKG Shelf looks up the names of the games on your shelf there, a few seconds apart, and keeps the answers.
+            </div>
+          </div>
+          <Switch checked={on} onChange={(value) => saveSettings({ hltbEnabled: value })} label="Look up how long games take to beat" />
+        </div>
+        {on && status && status.titles > 0 && (
+          <div className="p-4 sm:p-5 flex items-center gap-3 min-w-0">
+            {status.busy ? <DotLoader className="text-[#0095ff] shrink-0" style={{ width: '1.1rem', height: '1.1rem' }} /> : <Led tone={paused || status.lastError ? 'busy' : 'online'} />}
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-white">{status.found} of {plural(status.titles, 'game')} found</div>
+              <div className="text-xs text-zinc-500 mt-0.5">
+                {paused ? `HowLongToBeat asked PKG Shelf to slow down; it carries on in ${Math.max(1, Math.ceil((status.pausedUntil - Date.now()) / 60000))} min.`
+                  : status.due ? `Looking up ${plural(status.due, 'more game')}…${status.lastError ? ` Last error: ${status.lastError}` : ''}`
+                  : `Everything looked up${missing > 0 ? ` · ${missing} not on HowLongToBeat` : ''}.`}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
 
 // Starts in the folder typed into the path field, if there is one.
 function FolderBrowser({ start, onPick, onClose }) {
@@ -459,6 +500,8 @@ export default function SettingsView() {
           </div>
         </div>
       </section>
+
+      <GameLengthSettings />
 
       <PasswordSettings />
 

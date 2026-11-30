@@ -11,22 +11,27 @@ import { InstallManager } from './installs/manager.js';
 import { createPkgParser, UPSTREAM } from './parser/index.js';
 import { TrophyCollector } from './trophies/collector.js';
 import { Uninstaller } from './uninstall/index.js';
+import { HltbService } from './hltb/index.js';
+import { HltbClient } from './hltb/client.js';
 import { Auth } from './auth.js';
 
 const SCAN_INTERVALS = [0, 5, 10, 30, 60, 360, 1440];
 // API routes that work without a session when a password is set.
 const OPEN_ROUTES = new Set(['/api/auth', '/api/auth/login', '/api/auth/logout']);
-// All a guest may use: the library and its package files. Nothing about
-// consoles, installs or trophies; everything else answers 403.
+// All a guest may use: the library, its package files and how long the
+// games take to beat. Nothing about consoles, installs or trophies;
+// everything else answers 403.
 const GUEST_ROUTES = [
   ['GET', /^\/api\/meta$/],
   ['GET', /^\/api\/library$/],
+  ['GET', /^\/api\/hltb$/],
+  ['GET', /^\/api\/hltb\/[^/]+$/],
   ['GET', /^\/api\/icons\/[^/]+$/],
   ['GET', /^\/api\/packages\/[^/]+\/download$/],
   ['HEAD', /^\/api\/packages\/[^/]+\/download$/],
   ['GET', /^\/api\/events$/],
 ];
-const GUEST_EVENTS = new Set(['library']);
+const GUEST_EVENTS = new Set(['library', 'hltb']);
 const guestMay = (method, pathname) => GUEST_ROUTES.some(([allowed, pattern]) => allowed === method && pattern.test(pathname));
 // Automatic trophy sync, in minutes (0 = only when asked).
 const TROPHY_SYNC_INTERVALS = [0, 5, 15, 30, 60];
@@ -75,7 +80,7 @@ async function browseFolder(requested) {
 // `overrides.parser` lets tests and tools wrap or replace the package parser.
 export async function createApp(config, overrides = {}) {
   fs.mkdirSync(config.dataDir, { recursive: true });
-  const settings = new JsonStore(path.join(config.dataDir, 'settings.json'), { libraryPaths: [], scanIntervalMinutes: 10, trophySyncMinutes: 15 });
+  const settings = new JsonStore(path.join(config.dataDir, 'settings.json'), { libraryPaths: [], scanIntervalMinutes: 10, trophySyncMinutes: 15, hltbEnabled: true });
   if (!settings.data.libraryPaths.length && config.initialLibraryPaths?.length) {
     settings.data.libraryPaths = [...new Set(config.initialLibraryPaths)];
     settings.touch();
@@ -87,6 +92,8 @@ export async function createApp(config, overrides = {}) {
   const installs = new InstallManager({ dataDir: config.dataDir, library, consoles });
   const trophies = new TrophyCollector({ dataDir: config.dataDir, consoles });
   const uninstaller = new Uninstaller({ consoles, installs, library, ...overrides.uninstall });
+  // Without config.hltbUrl (tests, demos) nothing is looked up.
+  const hltb = new HltbService({ dataDir: config.dataDir, library, settings, client: config.hltbUrl ? new HltbClient({ baseUrl: config.hltbUrl, userAgent: `PKG-Shelf/${config.version}` }) : null, ...overrides.hltb });
   // Installs queued while a console uninstalls a game wait for it to finish.
   installs.hold = (consoleId) => uninstaller.running(consoleId);
   const hub = new EventHub({ allow: (role, event) => role !== 'guest' || GUEST_EVENTS.has(event) });
@@ -111,6 +118,7 @@ export async function createApp(config, overrides = {}) {
   installs.on('progress', (patches) => hub.send('progress', patches));
   trophies.on('change', () => hub.send('trophies', { revision: trophies.revision }));
   trophies.on('progress', (status) => hub.send('trophy-sync', status));
+  hltb.on('change', (update) => hub.send('hltb', update));
   uninstaller.on('change', () => {
     hub.send('uninstalls', uninstaller.list());
     for (const entry of consoles.list()) if (!uninstaller.running(entry.id)) installs.resume(entry.id);
@@ -149,6 +157,19 @@ export async function createApp(config, overrides = {}) {
     if (!file || !await sendFile(req, res, file, { immutable: true, type: 'image/png' })) throw new HttpError(404, 'Icon not found');
   });
 
+  // ---- how long to beat (see hltb/index.js) ---------------------------------------
+  router.get('/api/hltb', () => hltb.snapshot());
+  // Opening a title asks for it: looked up next if it has not been yet.
+  router.get('/api/hltb/:titleId', ({ req, params }) => hltb.open(params.titleId, { full: auth.role(req) === 'admin' }));
+  router.post('/api/hltb/:titleId/refresh', ({ params }) => hltb.refresh(params.titleId));
+  router.post('/api/hltb/:titleId/search', ({ params, body }) => hltb.search(params.titleId, body?.text));
+  // { gameId }: a game from the search results, null for "not on HowLongToBeat", 'auto' to let PKG Shelf pick.
+  router.put('/api/hltb/:titleId', ({ params, body }) => {
+    const gameId = body?.gameId;
+    if (!(gameId === null || gameId === 'auto' || Number.isInteger(gameId))) throw new HttpError(400, 'gameId must be a game ID, null or "auto"');
+    return hltb.choose(params.titleId, gameId);
+  });
+
   // The package file itself, for saving through the browser. Only files on
   // the shelf, by package ID: never a path from the request.
   const download = async ({ req, res, params }) => {
@@ -169,6 +190,7 @@ export async function createApp(config, overrides = {}) {
     libraryPaths: settings.data.libraryPaths,
     scanIntervalMinutes: settings.data.scanIntervalMinutes,
     trophySyncMinutes: settings.data.trophySyncMinutes,
+    hltbEnabled: settings.data.hltbEnabled !== false,
   });
   router.get('/api/settings', settingsView);
   router.put('/api/settings', async ({ body }) => {
@@ -184,8 +206,12 @@ export async function createApp(config, overrides = {}) {
       settings.data.trophySyncMinutes = minutes;
       trophies.setAutoSync(minutes);
     }
+    if (body.hltbEnabled !== undefined) {
+      if (typeof body.hltbEnabled !== 'boolean') throw new HttpError(400, 'hltbEnabled must be true or false');
+      hltb.setEnabled(body.hltbEnabled);
+    }
     settings.touch();
-    // Library settings start a scan; the trophy setting alone must not.
+    // Library settings start a scan; the trophy and game-length settings must not.
     if (body.libraryPaths !== undefined || body.scanIntervalMinutes !== undefined) library.settingsChanged();
     return settingsView();
   });
@@ -285,7 +311,7 @@ export async function createApp(config, overrides = {}) {
   });
 
   return {
-    server, library, consoles, installs, settings,
+    server, library, consoles, installs, settings, hltb,
     async listen() {
       await new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -295,6 +321,7 @@ export async function createApp(config, overrides = {}) {
       consoles.start();
       installs.start();
       trophies.setAutoSync(settings.data.trophySyncMinutes);
+      hltb.start();
       library.on('change', () => {
         if (!library.scan.scanning) void library.collectIcons(installs.referencedIcons());
       });
@@ -302,6 +329,7 @@ export async function createApp(config, overrides = {}) {
     },
     async close() {
       hub.close();
+      hltb.stop();
       await installs.stop();
       consoles.stop();
       await library.stop();

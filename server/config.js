@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
+import { HLTB_URL } from './hltb/client.js';
 
 export const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PACKAGE = JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
@@ -18,6 +19,9 @@ Usage: pkg-shelf [options]
                                                      (PKGSHELF_LIBRARY, separated by "${path.delimiter}")
   --web <dir>        Serve the web UI from this folder (default web/dist)
   --clear-password   Remove the password (if you forgot it) and exit
+
+  Game lengths are looked up on HowLongToBeat (PKGSHELF_HLTB_URL,
+  default ${HLTB_URL}); turn them off in Settings.
   -h, --help         Show this help
 `;
 
@@ -51,5 +55,6 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env) {
     initialLibraryPaths: [...flags.library, ...envLibrary].map((entry) => path.resolve(entry)),
     version: PACKAGE.version,
     clearPassword: flags.clearPassword,
+    hltbUrl: env.PKGSHELF_HLTB_URL || HLTB_URL,
   };
 }

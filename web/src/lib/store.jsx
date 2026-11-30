@@ -23,6 +23,7 @@ export function AppProvider({ children }) {
   const [installs, setInstalls] = useState([]);
   const [trophies, setTrophies] = useState({ revision: 0, sets: {}, consoles: {} });
   const [uninstalls, setUninstalls] = useState([]);
+  const [hltb, setHltb] = useState({ status: null, titles: {} });
   const [eligibility, setEligibility] = useState(null);
   const [targetId, setTargetIdState] = useState(() => localStorage.getItem(TARGET_KEY) || '');
   const [toasts, setToasts] = useState([]);
@@ -53,10 +54,16 @@ export function AppProvider({ children }) {
 
   // A guest only gets the library and its files (the server refuses the rest).
   const { guest } = useAuth();
+  const hltbEnabled = useRef(null);
+  const loadHltb = useCallback(() => api.hltb().then((data) => {
+    hltbEnabled.current = data.status.enabled;
+    setHltb(data);
+  }).catch(() => {}), []);
   const loadAll = useCallback(async () => {
     if (guest) {
       setMeta(await api.meta());
       await loadLibrary();
+      void loadHltb();
       return;
     }
     const [metaData, settingsData, consoleData, installData, uninstallData] = await Promise.all([api.meta(), api.settings(), api.consoles(), api.installs(), api.uninstalls()]);
@@ -66,8 +73,9 @@ export function AppProvider({ children }) {
     setInstalls(installData.jobs);
     setUninstalls(uninstallData);
     await loadLibrary();
+    void loadHltb();
     setTrophies(await api.trophies());
-  }, [loadLibrary, guest]);
+  }, [loadLibrary, loadHltb, guest]);
 
   // ---- eligibility of the target console ----------------------------------------
   const targetKey = target ? target.id : '';
@@ -152,6 +160,15 @@ export function AppProvider({ children }) {
       source.addEventListener('consoles', (event) => setConsoles(JSON.parse(event.data)));
       source.addEventListener('installs', (event) => applyInstalls(JSON.parse(event.data)));
       source.addEventListener('uninstalls', (event) => applyUninstalls(JSON.parse(event.data)));
+      // Game lengths: the status, and the titles that changed.
+      source.addEventListener('hltb', (event) => {
+        const update = JSON.parse(event.data);
+        // Turned on or off: every title's state changes, so load them all again.
+        const flipped = hltbEnabled.current !== null && hltbEnabled.current !== update.status.enabled;
+        hltbEnabled.current = update.status.enabled;
+        if (flipped) void loadHltb();
+        setHltb((current) => ({ status: update.status, titles: { ...current.titles, ...update.titles } }));
+      });
       source.addEventListener('trophies', () => { api.trophies().then(setTrophies).catch(() => {}); });
       source.addEventListener('trophy-sync', (event) => {
         const status = JSON.parse(event.data);
@@ -177,7 +194,7 @@ export function AppProvider({ children }) {
       clearTimeout(eligibilityTimer.current);
       source?.close();
     };
-  }, [loadAll, loadLibrary, loadEligibility, applyInstalls, applyUninstalls]);
+  }, [loadAll, loadLibrary, loadHltb, loadEligibility, applyInstalls, applyUninstalls]);
 
   // A console coming back online gets fresh eligibility data shortly after.
   const targetOnline = Boolean(target?.status?.online);
@@ -244,6 +261,13 @@ export function AppProvider({ children }) {
       api.installs().then((data) => setInstalls(data.jobs)).catch(() => {});
       return result;
     }),
+    // How long to beat: a title's entry, as the server answered it. An answer
+    // older than what a live update already brought is ignored unless `force`.
+    putHltb: (titleId, view, { force = false } = {}) => setHltb((current) => {
+      const known = current.titles[titleId];
+      if (!force && known && known.checkedAt > view.checkedAt) return current;
+      return { ...current, titles: { ...current.titles, [titleId]: view } };
+    }),
     uninstall: (consoleId, titleId) => guard(async () => {
       const job = await api.uninstall(consoleId, titleId);
       setUninstalls((list) => [job, ...list.filter((entry) => entry.id !== job.id)]);
@@ -264,12 +288,12 @@ export function AppProvider({ children }) {
   const pendingInstalls = useMemo(() => installs.filter((job) => PENDING_STATES.has(job.state)), [installs]);
 
   const value = useMemo(() => ({
-    ready, connected, meta, settings, library, consoles, installs, pendingInstalls, trophies, uninstalls,
+    ready, connected, meta, settings, library, consoles, installs, pendingInstalls, trophies, uninstalls, hltb,
     target, setTargetId,
     eligibility: target && eligibility?.consoleId === target.id ? eligibility : null,
     toasts, toast,
     ...actions,
-  }), [ready, connected, meta, settings, library, consoles, installs, pendingInstalls, trophies, uninstalls, target, setTargetId, eligibility, toasts, toast, actions]);
+  }), [ready, connected, meta, settings, library, consoles, installs, pendingInstalls, trophies, uninstalls, hltb, target, setTargetId, eligibility, toasts, toast, actions]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

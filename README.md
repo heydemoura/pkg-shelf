@@ -41,6 +41,10 @@ Every page and state is in [docs/screenshots](docs/screenshots).
   console's own trophy files over FTP and kept on the server. Syncs on its own every 15
   minutes by default, when a console comes online and when you open a trophy page. See
   [docs/trophies.md](docs/trophies.md).
+- How long to beat: Main Story, Main + Extras and Completionist times from HowLongToBeat on
+  every title page. Each game on the shelf is looked up once in the background and kept on
+  the server; when the match is wrong, pick the right game by hand. Can be turned off in
+  Settings. See [docs/hltb.md](docs/hltb.md).
 - Optional password: a login screen on new browsers and devices, and an optional guest password
   that only allows browsing and downloads. See [Password](#password).
 - Works on phones.
@@ -82,6 +86,7 @@ Open `http://<server>:8833`. Then:
 | `--data` | `PKGSHELF_DATA` | `./data` | Settings, catalogue cache, icons, install history |
 | `--library` | `PKGSHELF_LIBRARY` | | Library folder added on first start (repeatable) |
 | `--clear-password` | | | Remove the password (if you forgot it) and exit |
+| | `PKGSHELF_HLTB_URL` | `https://howlongtobeat.com` | Where game lengths are looked up |
 
 ### Password
 
@@ -238,6 +243,9 @@ npm test
 - One install at a time per console. That is how the console's installer works.
 - PS4 trophies can't be read: the console keeps them in an encrypted image. PS4 games are
   matched to their trophy sets, but their lists and progress need code on the console.
+- HowLongToBeat has no public API. PKG Shelf uses the one its website uses, which can change
+  without notice; game lengths then stop updating (what was looked up stays) until PKG Shelf
+  is updated.
 
 ## Development
 

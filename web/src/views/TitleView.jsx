@@ -11,6 +11,7 @@ import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
 import { Banner, Button, Chip, Cover, DownloadLink, EmptyState, Icon, Modal, PlatformBadge } from '../components/ui.jsx';
 import { consoleTone } from '../components/layout.jsx';
 import { TitleTrophies } from '../components/trophies.jsx';
+import { HowLongToBeat } from '../components/hltb.jsx';
 import { setIdForTitle } from '../lib/trophies.js';
 
 const CATEGORY_HINT = { gd: 'game', gp: 'patch', ac: 'additional content', al: 'additional license', bd: 'disc game', gc: 'game content', wt: 'web app', gda: 'system app', gdc: 'non-game app' };
@@ -389,6 +390,8 @@ export default function TitleView({ id }) {
           </Banner>
         )}
       </div>
+
+      <HowLongToBeat titleId={group.title_id} titleName={group.title_name} />
 
       {group.bases.length > 1 && (
         <section className="space-y-3">
