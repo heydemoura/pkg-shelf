@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
+import { HLTB_URL } from './hltb/client.js';
 
 export const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PACKAGE = JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
@@ -22,6 +23,9 @@ Usage: pkg-shelf [options]
                      passwords are then counted per visitor (X-Forwarded-For)
                                                      (PKGSHELF_TRUST_PROXY, separated by commas)
   -h, --help         Show this help
+
+  Game lengths are looked up on HowLongToBeat (PKGSHELF_HLTB_URL,
+  default ${HLTB_URL}); turn them off in Settings.
 `;
 
 export function loadConfig(argv = process.argv.slice(2), env = process.env) {
@@ -56,5 +60,6 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env) {
     version: PACKAGE.version,
     clearPassword: flags.clearPassword,
     trustProxy: [...flags.trustProxy, ...String(env.PKGSHELF_TRUST_PROXY || '').split(/[\s,]+/)].map((entry) => entry.trim()).filter(Boolean),
+    hltbUrl: env.PKGSHELF_HLTB_URL || HLTB_URL,
   };
 }

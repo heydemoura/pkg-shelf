@@ -107,6 +107,24 @@ export function IconButton({ icon, label, tone = 'neutral', className = '', ...r
   );
 }
 
+// An on/off switch.
+export function Switch({ checked, onChange, label, disabled = false }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`ps5-focus-item relative w-12 h-7 rounded-full border transition-colors shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${checked ? 'bg-[#0095ff] border-white/30' : 'bg-white/10 border-white/15'}`}
+    >
+      <span className={`absolute top-[3px] left-[3px] w-5 h-5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-5' : ''}`} />
+    </button>
+  );
+}
+
 // ---- small labels ------------------------------------------------------------
 const CHIP_TONES = {
   zinc: 'bg-white/5 text-zinc-200 border-white/10',

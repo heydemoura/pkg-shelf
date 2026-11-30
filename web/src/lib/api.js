@@ -55,6 +55,13 @@ export const api = {
   // { auto: true }: only if one is due (automatic sync on, data over two minutes old).
   syncTrophies: (consoleId, options = {}) => request('POST', `/api/consoles/${consoleId}/trophies/sync`, options),
   install: (consoleId, packageIds) => request('POST', '/api/installs', { consoleId, packageIds }),
+  hltb: () => request('GET', '/api/hltb'),
+  // Also asks the server to look the title up next if it has not been yet.
+  hltbTitle: (titleId) => request('GET', `/api/hltb/${encodeURIComponent(titleId)}`),
+  refreshHltb: (titleId) => request('POST', `/api/hltb/${encodeURIComponent(titleId)}/refresh`, {}),
+  searchHltb: (titleId, text) => request('POST', `/api/hltb/${encodeURIComponent(titleId)}/search`, { text }),
+  // gameId: a game ID from the search, null for "not on HowLongToBeat", 'auto' to let PKG Shelf pick.
+  chooseHltb: (titleId, gameId) => request('PUT', `/api/hltb/${encodeURIComponent(titleId)}`, { gameId }),
   uninstalls: () => request('GET', '/api/uninstalls'),
   uninstall: (consoleId, titleId) => request('POST', `/api/consoles/${consoleId}/uninstall`, { titleId }),
   cancelInstall: (id) => request('POST', `/api/installs/${id}/cancel`, {}),
