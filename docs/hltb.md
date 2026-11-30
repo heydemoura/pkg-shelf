@@ -2,15 +2,20 @@
 
 Every title page shows how long the game takes to beat, from
 [HowLongToBeat](https://howlongtobeat.com): **Main Story**, **Main + Extras**
-and **Completionist**, each with the number of players whose times make it up.
-A link goes to the game's HowLongToBeat page. Guests see the times too.
+and **Completionist**, each with the number of players whose times make it up,
+in the same dot-matrix digits as the install progress. A link goes to the
+game's HowLongToBeat page.
+
+Guests see the times and nothing else: they can't look a title up again, pick
+the game or turn the feature off (the server answers 403), and their visits
+don't change what is looked up when.
 
 ## Looking games up
 
 The server looks up every game on the shelf in the background and keeps the
 answers in `hltb.json` in the data folder, so each game is asked about once,
-not on every page view. Opening a title that was not looked up yet moves it to
-the front of the line.
+not on every page view. When an admin opens a title that was not looked up
+yet, it moves to the front of the line.
 
 - **What is sent:** the game's name (the English one when the package has it),
   nothing else. Only base packages and updates name a game; titles with only
@@ -58,8 +63,8 @@ only refresh the chosen game's times. **Pick automatically** undoes it.
 
 | | |
 | --- | --- |
-| `GET /api/hltb` | every title on the shelf, and how far the lookups are |
-| `GET /api/hltb/:titleId` | one title; looks it up next if it is due |
+| `GET /api/hltb` | every title on the shelf, and how far the lookups are (guests too) |
+| `GET /api/hltb/:titleId` | one title (guests too); for an admin, also looks it up next if it is due and lists other games to pick from |
 | `POST /api/hltb/:titleId/refresh` | admin: look it up again now |
 | `POST /api/hltb/:titleId/search` | admin: `{ text }`, other games to pick from |
 | `PUT /api/hltb/:titleId` | admin: `{ gameId }`, a game from the search, `null` (not on HowLongToBeat) or `"auto"` |

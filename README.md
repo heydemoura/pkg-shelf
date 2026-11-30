@@ -43,8 +43,8 @@ Every page and state is in [docs/screenshots](docs/screenshots).
   [docs/trophies.md](docs/trophies.md).
 - How long to beat: Main Story, Main + Extras and Completionist times from HowLongToBeat on
   every title page. Each game on the shelf is looked up once in the background and kept on
-  the server; when the match is wrong, pick the right game by hand. Can be turned off in
-  Settings. See [docs/hltb.md](docs/hltb.md).
+  the server; when the match is wrong, pick the right game by hand. Guests only see the
+  times. Can be turned off in Settings. See [docs/hltb.md](docs/hltb.md).
 - Optional password: a login screen on new browsers and devices, and an optional guest password
   that only allows browsing and downloads. See [Password](#password).
 - Works on phones.

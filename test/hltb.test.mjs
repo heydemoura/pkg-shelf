@@ -112,27 +112,26 @@ test('the client gets a token, searches, renews an expired token and reports "to
   await assert.rejects(new HltbClient({ baseUrl: 'http://127.0.0.1:9' }).search('Nioh'), /not reachable/);
 });
 
-// PKG Shelf with a few games on the shelf, asking the mock HowLongToBeat.
-async function start(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkgshelf-hltb-')), mock, packages = true, paceMs = 0 } = {}) {
+const SHELF = [
+  ['ghost-ps5.pkg', 'PPSA03210', 'Ghost of Tsushima'],
+  ['ghost-ps4.pkg', 'CUSA11456', 'Ghost of Tsushima'],
+  ['knight.pkg', 'PPSA34971', 'Hollow Knight: Voidheart Edition'],
+  ['elden.pkg', 'CUSA18723', 'ELDEN RING™'],
+  ['gow.pkg', 'CUSA07408', 'God of War'],
+  ['homebrew.pkg', 'PPSA99008', 'ProsperoEden'],
+  ['codevein.pkg', 'PPSA23908', 'CODE VEIN II'],
+];
+
+// PKG Shelf with games on the shelf, asking the mock HowLongToBeat (or `client`).
+async function start(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkgshelf-hltb-')), mock, client, shelf = SHELF, paceMs = 0 } = {}) {
   const library = path.join(dir, 'library');
-  if (packages) {
-    const shelf = [
-      ['ghost-ps5.pkg', 'PPSA03210', 'Ghost of Tsushima'],
-      ['ghost-ps4.pkg', 'CUSA11456', 'Ghost of Tsushima'],
-      ['knight.pkg', 'PPSA34971', 'Hollow Knight: Voidheart Edition'],
-      ['elden.pkg', 'CUSA18723', 'ELDEN RING™'],
-      ['gow.pkg', 'CUSA07408', 'God of War'],
-      ['homebrew.pkg', 'PPSA99008', 'ProsperoEden'],
-      ['codevein.pkg', 'PPSA23908', 'CODE VEIN II'],
-    ];
-    for (const [file, titleId, title] of shelf) {
-      if (!fs.existsSync(path.join(library, file))) await buildPkg({ path: path.join(library, file), titleId, title, kind: 'base', size: 512 * 1024 });
-    }
+  for (const [file, titleId, title] of shelf) {
+    if (!fs.existsSync(path.join(library, file))) await buildPkg({ path: path.join(library, file), titleId, title, kind: 'base', size: 512 * 1024 });
   }
   fs.mkdirSync(library, { recursive: true });
   const app = await createApp(
     { host: '127.0.0.1', port: 0, dataDir: path.join(dir, 'data'), webDir: path.join(dir, 'web'), initialLibraryPaths: [library], version: 'test' },
-    { auth: { hash: CHEAP_HASH }, hltb: { client: new HltbClient({ baseUrl: mock.url }), paceMs } },
+    { auth: { hash: CHEAP_HASH }, hltb: { client: client || new HltbClient({ baseUrl: mock.url }), paceMs } },
   );
   await app.listen();
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -328,4 +327,43 @@ test('turned off in Settings, nothing is looked up; "too many searches" pauses t
   assert.equal(refused.status, 429);
   assert.match(refused.body.error, /slow down/);
   assert.ok(['pending', 'failed'].includes(view.state));
+});
+
+test('guests only read: their visits leave the lookups alone; an admin visit moves a title to the front', async (t) => {
+  // A HowLongToBeat that answers only when the test says so.
+  const asked = [];
+  const client = { search: (text) => new Promise((resolve) => asked.push({ text, resolve })) };
+  const shelf = ['Alpha Quest', 'Bravo Run', 'Charlie Drift', 'Echo Lines', 'Foxtrot Rally'].map((name, i) => [`game${i}.pkg`, `PPSA1000${i}`, name]);
+  const { call, dir } = await start(t, { client, shelf });
+  t.after(() => {
+    for (const search of asked) search.resolve([]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const admin = (await call('PUT', '/api/auth/password', { body: { password: 'admin secret' } })).cookie;
+  await call('PUT', '/api/auth/guest-password', { cookie: admin, body: { current: 'admin secret', password: 'guest secret' } });
+  const guest = (await call('POST', '/api/auth/login', { body: { password: 'guest secret' } })).cookie;
+  const until = async (check) => {
+    for (let i = 0; i < 400 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(check());
+  };
+
+  // The lookups go in shelf order; the first one is waiting for its answer.
+  await until(() => asked.length === 1);
+  const nameOf = Object.fromEntries(shelf.map(([, id, name]) => [id, name]));
+  const idOf = Object.fromEntries(shelf.map(([, id, name]) => [name, id]));
+  const order = Object.keys((await call('GET', '/api/hltb', { cookie: admin })).body.titles).map((id) => nameOf[id]);
+  assert.equal(asked[0].text, order[0]);
+
+  // A guest opens the last title: it waits its turn.
+  const guestView = await call('GET', `/api/hltb/${idOf[order[4]]}`, { cookie: guest });
+  assert.deepEqual([guestView.status, guestView.body.state, guestView.body.candidates], [200, 'pending', undefined]);
+  asked[0].resolve([]);
+  await until(() => asked.length === 2);
+  assert.equal(asked[1].text, order[1], 'the guest changed nothing');
+
+  // An admin opens it: it goes next.
+  assert.equal((await call('GET', `/api/hltb/${idOf[order[4]]}`, { cookie: admin })).status, 200);
+  asked[1].resolve([]);
+  await until(() => asked.length === 3);
+  assert.equal(asked[2].text, order[4], 'the admin moved it up');
 });

@@ -6,21 +6,25 @@ import { api } from '../lib/api.js';
 import { useApp } from '../lib/store.jsx';
 import { useAuth } from '../lib/auth.jsx';
 import { timeAgo } from '../lib/format.js';
-import { DotLoader, DotMeter, SectionHeading } from './dot.jsx';
+import { DotLoader, SectionHeading } from './dot.jsx';
 import { Button, Chip, Icon, IconButton, Modal, inputClass } from './ui.jsx';
 
 export const HLTB_KINDS = [
-  { key: 'main', label: 'Main Story', short: 'Main', color: '#0095ff' },
-  { key: 'plus', label: 'Main + Extras', short: 'Extras', color: '#a855f7' },
-  { key: 'full', label: 'Completionist', short: '100%', color: '#f59e0b' },
+  { key: 'main', label: 'Main Story', short: 'Main' },
+  { key: 'plus', label: 'Main + Extras', short: 'Extras' },
+  { key: 'full', label: 'Completionist', short: '100%' },
 ];
 
-// Seconds as HowLongToBeat shows them: to the half hour, minutes under an hour.
+// Seconds as HowLongToBeat rounds them: to the half hour, minutes under an
+// hour. Halves are written ".5": the dot-matrix font has no "½".
 export function hoursOf(seconds) {
   if (!seconds) return null;
-  if (seconds < 3600) return { value: String(Math.max(1, Math.round(seconds / 60))), unit: 'min' };
-  const halves = Math.round(seconds / 1800);
-  return { value: `${Math.floor(halves / 2)}${halves % 2 ? '½' : ''}`, unit: halves === 2 ? 'hour' : 'hours' };
+  if (seconds < 3600) {
+    const minutes = String(Math.max(1, Math.round(seconds / 60)));
+    return { value: minutes, unit: 'min', words: `${minutes} minutes` };
+  }
+  const hours = String(Math.round(seconds / 1800) / 2);
+  return { value: hours, unit: 'h', words: `${hours} ${hours === '1' ? 'hour' : 'hours'}` };
 }
 
 export function shortHours(seconds) {
@@ -29,28 +33,22 @@ export function shortHours(seconds) {
 }
 
 const timed = (game) => Boolean(game && (game.main || game.plus || game.full));
+const players = (count) => (count > 0 ? `${count.toLocaleString()} ${count === 1 ? 'player' : 'players'}` : 'No times yet');
 
-// One time. Phones get a row each (label and time side by side), wider
-// screens a column each.
-function Stat({ kind, seconds, count, max }) {
+// One time, in the dot-matrix digits of the install progress counter. Phones
+// get a row each (label left, time right), wider screens a column each.
+function Stat({ kind, seconds, count }) {
   const hours = hoursOf(seconds);
   return (
-    <div className="px-4 py-3.5 sm:p-5 min-w-0">
-      <div className="flex items-baseline justify-between gap-3 sm:block">
+    <div className="px-4 py-3.5 sm:p-5 min-w-0 flex items-center justify-between gap-4 sm:block">
+      <div className="min-w-0">
         <div className="font-dot text-[13px] uppercase text-zinc-500 leading-tight">{kind.label}</div>
-        <div className="sm:mt-2 flex items-baseline gap-1.5 shrink-0">
-          {hours ? (
-            <>
-              <span className="text-2xl sm:text-4xl font-black text-white tabular-nums leading-none">{hours.value}</span>
-              <span className="text-xs sm:text-sm font-semibold text-zinc-400">{hours.unit}</span>
-            </>
-          ) : (
-            <span className="text-2xl sm:text-4xl font-black text-zinc-600 leading-none">—</span>
-          )}
-        </div>
+        <div className="text-[11px] text-zinc-500 mt-1 truncate sm:hidden">{players(count)}</div>
       </div>
-      <DotMeter value={seconds && max ? (seconds / max) * 100 : 0} color={kind.color} pitch={6} className="mt-2.5 sm:mt-3" label={`${kind.label}: ${hours ? `${hours.value} ${hours.unit}` : 'no data'}`} />
-      <div className="text-[11px] text-zinc-500 mt-1.5 truncate">{count > 0 ? `${count.toLocaleString()} ${count === 1 ? 'player' : 'players'}` : 'No times yet'}</div>
+      <div className="font-dot text-white leading-none text-4xl sm:text-5xl sm:mt-3 shrink-0 whitespace-nowrap" title={hours?.words} aria-label={hours ? hours.words : 'no times yet'}>
+        {hours ? <>{hours.value}<span className="text-[0.5em] text-zinc-400">{hours.unit}</span></> : <span className="text-zinc-600">--</span>}
+      </div>
+      <div className="hidden sm:block text-[11px] text-zinc-500 mt-2.5 truncate">{players(count)}</div>
     </div>
   );
 }
@@ -142,13 +140,14 @@ export function HowLongToBeat({ titleId, titleName }) {
   const [picking, setPicking] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Opening the page puts the title first in line, if it was not looked up yet.
+  // An admin opening the page puts the title first in line if it was not
+  // looked up yet. Guests only read what the app already has.
   useEffect(() => {
-    if (!id || !enabled) return undefined;
+    if (!id || !enabled || guest) return undefined;
     let current = true;
     api.hltbTitle(id).then((view) => { if (current) putHltb(id, view); }).catch(() => {});
     return () => { current = false; };
-  }, [id, enabled, putHltb]);
+  }, [id, enabled, guest, putHltb]);
 
   // Titles HowLongToBeat is not asked about (no title ID, only DLC) have no entry.
   if (!id || !enabled || !entry) return null;
@@ -166,7 +165,6 @@ export function HowLongToBeat({ titleId, titleName }) {
     setRefreshing(false);
   };
   const paused = hltb.status?.pausedUntil > Date.now();
-  const max = game ? Math.max(game.main, game.plus, game.full) : 0;
 
   return (
     <section className="space-y-3" aria-label="How long to beat">
@@ -180,7 +178,7 @@ export function HowLongToBeat({ titleId, titleName }) {
         {game ? (
           <>
             <div className="grid sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-dotted divide-white/10">
-              {HLTB_KINDS.map((kind) => <Stat key={kind.key} kind={kind} seconds={game[kind.key]} count={game.counts?.[kind.key] || 0} max={max} />)}
+              {HLTB_KINDS.map((kind) => <Stat key={kind.key} kind={kind} seconds={game[kind.key]} count={game.counts?.[kind.key] || 0} />)}
             </div>
             {!timed(game) && <p className="px-4 sm:px-5 pb-3 text-xs text-zinc-400">Nobody has submitted times for this game yet.</p>}
             <div className="px-4 sm:px-5 py-3 border-t border-dotted border-white/10 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] sm:text-xs text-zinc-500">

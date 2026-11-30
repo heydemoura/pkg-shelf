@@ -184,11 +184,12 @@ export class HltbService extends EventEmitter {
     return { status: this.status(), titles };
   }
 
-  // Someone opened this title: it is looked up next if it is due.
-  open(titleId, { full = false } = {}) {
+  // Someone opened this title. With `prioritize` (an admin's visit) it is
+  // looked up next if it is due; otherwise (a guest's) this only reads.
+  open(titleId, { full = false, prioritize = false } = {}) {
     titleId = keyOf(titleId);
     const title = this.#title(titleId);
-    if (this.enabled && this.#due(title, this.#store.data.titles[titleId], this.#now())) {
+    if (prioritize && this.enabled && this.#due(title, this.#store.data.titles[titleId], this.#now())) {
       this.#wanted = [titleId, ...this.#wanted.filter((id) => id !== titleId)].slice(0, 50);
       this.#kick();
     }

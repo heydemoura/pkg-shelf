@@ -159,8 +159,12 @@ export async function createApp(config, overrides = {}) {
 
   // ---- how long to beat (see hltb/index.js) ---------------------------------------
   router.get('/api/hltb', () => hltb.snapshot());
-  // Opening a title asks for it: looked up next if it has not been yet.
-  router.get('/api/hltb/:titleId', ({ req, params }) => hltb.open(params.titleId, { full: auth.role(req) === 'admin' }));
+  // An admin opening a title moves it to the front of the line if it is due.
+  // Guests only read: no other games to pick from, and no effect on lookups.
+  router.get('/api/hltb/:titleId', ({ req, params }) => {
+    const admin = auth.role(req) === 'admin';
+    return hltb.open(params.titleId, { full: admin, prioritize: admin });
+  });
   router.post('/api/hltb/:titleId/refresh', ({ params }) => hltb.refresh(params.titleId));
   router.post('/api/hltb/:titleId/search', ({ params, body }) => hltb.search(params.titleId, body?.text));
   // { gameId }: a game from the search results, null for "not on HowLongToBeat", 'auto' to let PKG Shelf pick.
