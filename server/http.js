@@ -237,20 +237,23 @@ export async function serveStatic(req, res, url, webDir) {
   return sendFile(req, res, path.join(webDir, 'index.html'));
 }
 
-// Fan-out of named JSON events to every connected browser.
+// Fan-out of named JSON events to every connected browser. Each stream
+// belongs to a role; `allow(role, name)` decides which events it gets.
 export class EventHub {
-  #clients = new Set();
+  #clients = new Map(); // response -> role
   #heartbeat;
+  #allow;
   onAudience = null; // called with true when the first client connects, false when the last leaves
 
-  constructor() {
+  constructor({ allow = () => true } = {}) {
+    this.#allow = allow;
     this.#heartbeat = setInterval(() => {
-      for (const res of this.#clients) res.write(': keep-alive\n\n');
+      for (const res of this.#clients.keys()) res.write(': keep-alive\n\n');
     }, 20000);
     this.#heartbeat.unref();
   }
 
-  attach(req, res, initialEvents = []) {
+  attach(req, res, initialEvents = [], role = null) {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -258,8 +261,10 @@ export class EventHub {
       'X-Accel-Buffering': 'no',
     });
     res.write('retry: 2000\n\n');
-    for (const [name, payload] of initialEvents) res.write(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`);
-    this.#clients.add(res);
+    for (const [name, payload] of initialEvents) {
+      if (this.#allow(role, name)) res.write(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`);
+    }
+    this.#clients.set(res, role);
     if (this.#clients.size === 1) this.onAudience?.(true);
     req.on('close', () => {
       this.#clients.delete(res);
@@ -270,20 +275,20 @@ export class EventHub {
   send(name, payload) {
     if (!this.#clients.size) return;
     const frame = `event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`;
-    for (const res of this.#clients) res.write(frame);
+    for (const [res, role] of this.#clients) if (this.#allow(role, name)) res.write(frame);
   }
 
   // Ends every stream; browsers reconnect by themselves, and have to pass the
   // same checks as any new request.
   drop() {
-    for (const res of this.#clients) res.end();
+    for (const res of this.#clients.keys()) res.end();
     this.#clients.clear();
     this.onAudience?.(false);
   }
 
   close() {
     clearInterval(this.#heartbeat);
-    for (const res of this.#clients) res.end();
+    for (const res of this.#clients.keys()) res.end();
     this.#clients.clear();
   }
 }

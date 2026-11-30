@@ -2,6 +2,7 @@
 // stream, so every open tab follows scans, console status and installs live.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, locked } from './api.js';
+import { useAuth } from './auth.jsx';
 import { FINISHED_STATES, PENDING_STATES } from './titles.js';
 
 const AppContext = createContext(null);
@@ -50,7 +51,14 @@ export function AppProvider({ children }) {
     setLibrary(data);
   }, []);
 
+  // A guest only gets the library and its files (the server refuses the rest).
+  const { guest } = useAuth();
   const loadAll = useCallback(async () => {
+    if (guest) {
+      setMeta(await api.meta());
+      await loadLibrary();
+      return;
+    }
     const [metaData, settingsData, consoleData, installData, uninstallData] = await Promise.all([api.meta(), api.settings(), api.consoles(), api.installs(), api.uninstalls()]);
     setMeta(metaData);
     setSettings(settingsData);
@@ -59,7 +67,7 @@ export function AppProvider({ children }) {
     setUninstalls(uninstallData);
     await loadLibrary();
     setTrophies(await api.trophies());
-  }, [loadLibrary]);
+  }, [loadLibrary, guest]);
 
   // ---- eligibility of the target console ----------------------------------------
   const targetKey = target ? target.id : '';
