@@ -86,6 +86,7 @@ Open `http://<server>:8833`. Then:
 | `--data` | `PKGSHELF_DATA` | `./data` | Settings, catalogue cache, icons, install history |
 | `--library` | `PKGSHELF_LIBRARY` | | Library folder added on first start (repeatable) |
 | `--clear-password` | | | Remove the password (if you forgot it) and exit |
+| `--trust-proxy` | `PKGSHELF_TRUST_PROXY` | | Address of a reverse proxy in front of PKG Shelf (repeatable; commas in the variable). Wrong passwords are then counted per visitor |
 | | `PKGSHELF_HLTB_URL` | `https://howlongtobeat.com` | Where game lengths are looked up |
 
 ### Password
@@ -156,8 +157,8 @@ window. **Settings → App** explains how for the current browser, or shows an i
 When the server can't be reached (away from home), the installed app still opens. It says
 so and keeps retrying.
 
-Keep the proxy route inside your network, even with a password set. With Traefik
-and its file provider, for example (use your own entry point and certificate resolver):
+Without a password, keep the proxy route inside your network. With Traefik and its file
+provider, for example (use your own entry point and certificate resolver):
 
 ```yaml
 http:
@@ -180,8 +181,15 @@ http:
           - url: http://192.168.0.109:8833
 ```
 
-PKG Shelf needs nothing else behind a proxy. It compares a request's `Origin` with the
+PKG Shelf needs little else behind a proxy. It compares a request's `Origin` with the
 `Host` header the proxy passes on, and the live updates are plain server-sent events.
+
+To reach PKG Shelf from outside your network, set a password first (give others the
+guest password), then drop the `lan-only` middleware. Also start PKG Shelf with
+`--trust-proxy <proxy address>`. Otherwise every visitor arrives from the proxy's address,
+and a stranger guessing passwords would make everyone wait. With it, each visitor's wrong
+passwords count only against that visitor (the last `X-Forwarded-For` entry, which the
+proxy adds).
 
 ## How installs work
 
@@ -236,8 +244,8 @@ npm test
 
 - Without a password, anyone who can reach the port can browse the library and start
   installs, the same trust model as PKG Manager itself. Set one (see
-  [Password](#password)), and keep PKG Shelf on your home network either way. Requests from
-  other web origins are refused.
+  [Password](#password)) before letting it out of your home network, and use
+  `--trust-proxy` behind a proxy. Requests from other web origins are refused.
 - Multi-part packages (`.pkg.partN` files made with PKG Manager's `pkg_split.py` for disc
   swapping) are not listed. Install those from USB or disc with PKG Manager.
 - One install at a time per console. That is how the console's installer works.

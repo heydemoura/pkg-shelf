@@ -19,14 +19,17 @@ Usage: pkg-shelf [options]
                                                      (PKGSHELF_LIBRARY, separated by "${path.delimiter}")
   --web <dir>        Serve the web UI from this folder (default web/dist)
   --clear-password   Remove the password (if you forgot it) and exit
+  --trust-proxy <ip> A reverse proxy in front of PKG Shelf (repeatable): wrong
+                     passwords are then counted per visitor (X-Forwarded-For)
+                                                     (PKGSHELF_TRUST_PROXY, separated by commas)
+  -h, --help         Show this help
 
   Game lengths are looked up on HowLongToBeat (PKGSHELF_HLTB_URL,
   default ${HLTB_URL}); turn them off in Settings.
-  -h, --help         Show this help
 `;
 
 export function loadConfig(argv = process.argv.slice(2), env = process.env) {
-  const flags = { library: [], clearPassword: false };
+  const flags = { library: [], trustProxy: [], clearPassword: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '-h' || arg === '--help') {
@@ -37,11 +40,12 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env) {
       flags.clearPassword = true;
       continue;
     }
-    const match = /^--(host|port|data|library|web)(?:=(.*))?$/.exec(arg);
+    const match = /^--(host|port|data|library|web|trust-proxy)(?:=(.*))?$/.exec(arg);
     if (!match) throw new Error(`Unknown option: ${arg}\n\n${HELP}`);
     const value = match[2] ?? argv[++i];
     if (value === undefined) throw new Error(`Option --${match[1]} needs a value`);
     if (match[1] === 'library') flags.library.push(value);
+    else if (match[1] === 'trust-proxy') flags.trustProxy.push(value);
     else flags[match[1]] = value;
   }
   const port = Number(flags.port ?? env.PKGSHELF_PORT ?? 8833);
@@ -55,6 +59,7 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env) {
     initialLibraryPaths: [...flags.library, ...envLibrary].map((entry) => path.resolve(entry)),
     version: PACKAGE.version,
     clearPassword: flags.clearPassword,
+    trustProxy: [...flags.trustProxy, ...String(env.PKGSHELF_TRUST_PROXY || '').split(/[\s,]+/)].map((entry) => entry.trim()).filter(Boolean),
     hltbUrl: env.PKGSHELF_HLTB_URL || HLTB_URL,
   };
 }
