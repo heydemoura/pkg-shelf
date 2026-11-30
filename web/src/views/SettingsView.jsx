@@ -1,7 +1,7 @@
 // Library folders, scan schedule, trophy sync and credits.
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
-import { api } from '../lib/api.js';
+import { api, locked } from '../lib/api.js';
 import { plural, timeAgo } from '../lib/format.js';
 import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
 import { Banner, Button, Icon, IconButton, Modal, inputClass } from '../components/ui.jsx';
@@ -102,6 +102,123 @@ function InstallApp() {
         </div>
         {action}
       </div>
+    </section>
+  );
+}
+
+// Asking for a password on new browsers and devices (see server/auth.js).
+const PASSWORD_DIALOGS = {
+  set: { title: 'Set password', fields: ['password', 'repeat'], action: 'Set password' },
+  change: { title: 'Change password', fields: ['current', 'password', 'repeat'], action: 'Change password' },
+  remove: { title: 'Remove password', fields: ['current'], action: 'Remove password' },
+};
+const FIELD_LABELS = { current: 'Current password', password: 'New password', repeat: 'New password again' };
+
+function PasswordDialog({ mode, onClose, onDone }) {
+  const dialog = PASSWORD_DIALOGS[mode];
+  const [values, setValues] = useState({ current: '', password: '', repeat: '' });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (event) => {
+    event?.preventDefault();
+    setError('');
+    if (dialog.fields.includes('password')) {
+      if (values.password.length < 6) return setError('Use at least 6 characters.');
+      if (values.password !== values.repeat) return setError('The two new passwords are different.');
+    }
+    setBusy(true);
+    try {
+      const result = mode === 'remove' ? await api.removePassword(values.current) : await api.setPassword(values.current || undefined, values.password);
+      onDone(result);
+    } catch (failure) {
+      setError(failure.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title={dialog.title}
+      onClose={onClose}
+      footer={<>
+        <Button tone="ghost" onClick={onClose}>Cancel</Button>
+        <Button tone={mode === 'remove' ? 'danger' : 'primary'} onClick={submit} busy={busy}>{dialog.action}</Button>
+      </>}
+    >
+      <form onSubmit={submit} className="space-y-4">
+        <input type="text" name="username" value="PKG Shelf" autoComplete="username" readOnly tabIndex={-1} aria-hidden="true" className="sr-only" />
+        {dialog.fields.map((field, index) => (
+          <label key={field} className="block space-y-1.5">
+            <span className="text-xs font-semibold text-zinc-300">{FIELD_LABELS[field]}</span>
+            <input
+              className={`${inputClass} !font-sans`}
+              type="password"
+              autoComplete={field === 'current' ? 'current-password' : 'new-password'}
+              autoFocus={index === 0}
+              value={values[field]}
+              onChange={(event) => setValues((current) => ({ ...current, [field]: event.target.value }))}
+            />
+          </label>
+        ))}
+        <p className="text-xs text-zinc-500 leading-relaxed">
+          {mode === 'remove' ? 'PKG Shelf will open for anyone who can reach it, as before.'
+            : mode === 'change' ? 'Other browsers and devices are signed out and ask for the new password.'
+            : 'Every other browser and device will ask for it. Forgot it? Run PKG Shelf once with --clear-password.'}
+        </p>
+        {error && <Banner tone="rose">{error}</Banner>}
+        <button type="submit" hidden aria-hidden="true" />
+      </form>
+    </Modal>
+  );
+}
+
+function PasswordSettings() {
+  const { toast } = useApp();
+  const [enabled, setEnabled] = useState(null);
+  const [dialog, setDialog] = useState(null);
+  useEffect(() => {
+    api.auth().then((state) => setEnabled(state.enabled)).catch(() => {});
+  }, []);
+  const done = (message) => (result) => {
+    setEnabled(result.enabled);
+    setDialog(null);
+    toast(message, 'success');
+  };
+  const signOut = async () => {
+    await api.logout().catch(() => {});
+    locked();
+  };
+  if (enabled === null) return null;
+  return (
+    <section className="space-y-4">
+      <SectionHeading tone="zinc">Password</SectionHeading>
+      <div className="rounded bg-ps-card border border-white/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-white flex items-center gap-2">
+            <Led tone={enabled ? 'online' : 'offline'} />{enabled ? 'Password on' : 'No password'}
+          </div>
+          <div className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+            {enabled ? 'New browsers and devices ask for it once.' : 'Anyone who can open PKG Shelf can use it. Set a password to ask for one.'}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2.5 shrink-0">
+          {enabled ? (
+            <>
+              <Button icon="lock" onClick={() => setDialog('change')}>Change</Button>
+              <Button tone="danger" onClick={() => setDialog('remove')}>Remove</Button>
+              <Button icon="logout" onClick={signOut}>Sign out</Button>
+            </>
+          ) : (
+            <Button tone="primary" icon="lock" className="font-bold" onClick={() => setDialog('set')}>Set password</Button>
+          )}
+        </div>
+      </div>
+      {dialog && (
+        <PasswordDialog
+          mode={dialog}
+          onClose={() => setDialog(null)}
+          onDone={done(dialog === 'set' ? 'Password set. Other browsers will ask for it.' : dialog === 'change' ? 'Password changed. Other browsers were signed out.' : 'Password removed.')}
+        />
+      )}
     </section>
   );
 }
@@ -253,6 +370,8 @@ export default function SettingsView() {
           </div>
         </div>
       </section>
+
+      <PasswordSettings />
 
       <InstallApp />
 

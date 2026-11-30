@@ -188,6 +188,14 @@ export class EventHub {
     for (const res of this.#clients) res.write(frame);
   }
 
+  // Ends every stream; browsers reconnect by themselves, and have to pass the
+  // same checks as any new request.
+  drop() {
+    for (const res of this.#clients) res.end();
+    this.#clients.clear();
+    this.onAudience?.(false);
+  }
+
   close() {
     clearInterval(this.#heartbeat);
     for (const res of this.#clients) res.end();

@@ -3,6 +3,7 @@
 import os from 'node:os';
 import { loadConfig } from './config.js';
 import { createApp } from './app.js';
+import { Auth } from './auth.js';
 
 function lanAddresses() {
   const result = [];
@@ -19,6 +20,11 @@ async function main() {
   } catch (error) {
     console.error(error.message);
     process.exit(2);
+  }
+  if (config.clearPassword) {
+    const had = new Auth({ dataDir: config.dataDir }).clearPassword();
+    console.log(had ? `Password removed (${config.dataDir}). PKG Shelf is open again.` : 'No password was set.');
+    return;
   }
   const app = await createApp(config);
   let address;

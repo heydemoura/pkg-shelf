@@ -1,4 +1,15 @@
 // Thin fetch wrapper for the PKG Shelf API. Errors carry the server's message.
+
+// Told when the server asks for the password (a session ended, or the password
+// changed on another device); the app then shows its login screen.
+let onLocked = () => {};
+export function whenLocked(listener) {
+  onLocked = listener;
+}
+export const locked = () => onLocked();
+// The sign-in calls answer 401 for a wrong password; that is not a lost session.
+const SIGN_IN = new Set(['/api/auth', '/api/auth/login', '/api/auth/logout']);
+
 async function request(method, path, body) {
   let response;
   try {
@@ -12,11 +23,17 @@ async function request(method, path, body) {
   }
   let payload = null;
   try { payload = await response.json(); } catch {}
-  if (!response.ok) throw new Error(payload?.error || `Request failed (${response.status})`);
+  if (response.status === 401 && !SIGN_IN.has(path)) onLocked();
+  if (!response.ok) throw Object.assign(new Error(payload?.error || `Request failed (${response.status})`), { status: response.status });
   return payload;
 }
 
 export const api = {
+  auth: () => request('GET', '/api/auth'),
+  login: (password) => request('POST', '/api/auth/login', { password }),
+  logout: () => request('POST', '/api/auth/logout', {}),
+  setPassword: (current, password) => request('PUT', '/api/auth/password', { current, password }),
+  removePassword: (current) => request('POST', '/api/auth/password/remove', { current }),
   meta: () => request('GET', '/api/meta'),
   library: () => request('GET', '/api/library'),
   scan: () => request('POST', '/api/library/scan', {}),

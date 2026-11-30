@@ -39,6 +39,7 @@ Every page and state is in [docs/screenshots](docs/screenshots).
   console's own trophy files over FTP and kept on the server. Syncs on its own every 15
   minutes by default, when a console comes online and when you open a trophy page. See
   [docs/trophies.md](docs/trophies.md).
+- Optional password: a login screen on new browsers and devices. See [Password](#password).
 - Works on phones.
 
 ## Requirements
@@ -77,6 +78,25 @@ Open `http://<server>:8833`. Then:
 | `--port` | `PKGSHELF_PORT` | `8833` | Port to listen on |
 | `--data` | `PKGSHELF_DATA` | `./data` | Settings, catalogue cache, icons, install history |
 | `--library` | `PKGSHELF_LIBRARY` | | Library folder added on first start (repeatable) |
+| `--clear-password` | | | Remove the password (if you forgot it) and exit |
+
+### Password
+
+PKG Shelf is open to whoever can reach it, unless you set a password in **Settings →
+Password**. Then every new browser or device shows a login screen first, and the API refuses
+anything without a session (`401`). The page's own files (scripts, icons, manifest) stay
+public; they hold no data.
+
+- A session lasts 180 days and is renewed each time the app opens. The installed phone app
+  stays signed in.
+- Changing or removing the password needs the current one, and signs every other browser
+  out at once.
+- After five wrong passwords from one address, each further try waits longer (2 s, 4 s, …
+  up to 5 minutes).
+- The password is stored as an scrypt hash in `<data>/auth.json`, readable only by PKG
+  Shelf's user.
+- Forgot it? Stop PKG Shelf, run it once with `--clear-password` (and the same `--data`),
+  then start it again.
 
 ### Running as a service
 
@@ -113,7 +133,7 @@ window. **Settings → App** explains how for the current browser, or shows an i
 When the server can't be reached (away from home), the installed app still opens. It says
 so and keeps retrying.
 
-PKG Shelf has no sign-in, so the proxy route must stay inside your network. With Traefik
+Keep the proxy route inside your network, even with a password set. With Traefik
 and its file provider, for example (use your own entry point and certificate resolver):
 
 ```yaml
@@ -191,9 +211,10 @@ npm test
 
 ## Limits
 
-- No sign-in. Anyone who can reach the port can browse the library and start installs, the
-  same trust model as PKG Manager itself. Keep it on your home network, or put it behind a
-  reverse proxy that adds authentication. Requests from other web origins are refused.
+- Without a password, anyone who can reach the port can browse the library and start
+  installs, the same trust model as PKG Manager itself. Set one (see
+  [Password](#password)), and keep PKG Shelf on your home network either way. Requests from
+  other web origins are refused.
 - Multi-part packages (`.pkg.partN` files made with PKG Manager's `pkg_split.py` for disc
   swapping) are not listed. Install those from USB or disc with PKG Manager.
 - One install at a time per console. That is how the console's installer works.
