@@ -10,14 +10,18 @@ import ConsolesView from './views/ConsolesView.jsx';
 import TrophiesView from './views/TrophiesView.jsx';
 import SettingsView from './views/SettingsView.jsx';
 import { AuthGate } from './views/LoginView.jsx';
+import { useAuth } from './lib/auth.jsx';
 
 function Screen() {
   const { path } = useRouter();
+  const { guest } = useAuth();
   if (path.startsWith('/title/')) {
     let id = path.slice('/title/'.length);
     try { id = decodeURIComponent(id); } catch {}
     return <TitleView id={id} key={id} />;
   }
+  // Guests: the library, its titles and their own settings; nothing about consoles.
+  if (guest) return path.startsWith('/settings') ? <SettingsView /> : <LibraryView />;
   if (path.startsWith('/installs')) return <InstallsView />;
   if (path.startsWith('/trophies')) {
     const setId = path.slice('/trophies/'.length) || '';

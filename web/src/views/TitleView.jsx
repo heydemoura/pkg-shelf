@@ -3,6 +3,7 @@
 // Structure follows PKG Manager's title detail view.
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
+import { useAuth } from '../lib/auth.jsx';
 import { Link, useRouter } from '../lib/router.jsx';
 import { canQueue, disabledLabel, groupTitles, isQueued, PENDING_STATES } from '../lib/titles.js';
 import { formatBytes, formatDate, formatVersion, plural, sdkHex, isOutdated, tooOldText } from '../lib/format.js';
@@ -47,6 +48,7 @@ function useInstallActions() {
 
 function PackageRow({ pkg, noun, tone, title, actions }) {
   const { describe, run } = actions;
+  const { guest } = useAuth();
   const state = describe(pkg, noun);
   const palette = {
     purple: ['border-purple-500/30', 'bg-purple-950/40 text-purple-300', 'purple'],
@@ -68,11 +70,14 @@ function PackageRow({ pkg, noun, tone, title, actions }) {
             {pkg.is_multipart && <Chip tone="amber" className="!text-[10px] !py-0.5 !px-2">Part {pkg.part_index} of {pkg.total_parts}</Chip>}
           </div>
           <p className="text-xs font-mono text-zinc-500 truncate mt-0.5" title={pkg.path}>{pkg.relative || pkg.filename}</p>
-          {state.disabled && !state.queued && (state.reason || pkg.install_disabled_reason) ? (
+          {!guest && state.disabled && !state.queued && (state.reason || pkg.install_disabled_reason) ? (
             <p className="text-xs text-amber-400 mt-1">• {state.reason || pkg.install_disabled_reason}</p>
           ) : null}
         </div>
       </div>
+      {guest ? (
+        <DownloadLink pkg={pkg} tone={palette[2]} label="Download" className="sm:shrink-0 font-bold" />
+      ) : (
       <div className="flex items-stretch gap-2.5 sm:shrink-0">
         <Button tone={palette[2]} disabled={state.disabled} onClick={() => run([pkg])} className="flex-1 sm:flex-none font-bold">
           {state.queued && <Led tone="#a1a1aa" pulse />}
@@ -80,12 +85,14 @@ function PackageRow({ pkg, noun, tone, title, actions }) {
         </Button>
         <DownloadLink pkg={pkg} compact />
       </div>
+      )}
     </div>
   );
 }
 
 function DlcCard({ pkg, actions }) {
   const state = actions.describe(pkg, 'DLC');
+  const { guest } = useAuth();
   return (
     <div className={`w-full flex flex-col justify-between rounded p-2.5 border ${pkg.is_dlc_installed ? 'card-darked-out' : 'bg-ps-card border-white/10'}`}>
       <div>
@@ -98,16 +105,20 @@ function DlcCard({ pkg, actions }) {
           <span className="truncate" title={pkg.content_id}>{pkg.content_id.slice(-16) || 'DLC'}</span>
           <span className="text-zinc-500 whitespace-nowrap pl-2">{formatBytes(pkg.file_size)}</span>
         </div>
-        {state.disabled && !state.queued && (state.reason || pkg.install_disabled_reason) ? (
+        {!guest && state.disabled && !state.queued && (state.reason || pkg.install_disabled_reason) ? (
           <p className="text-[11px] text-amber-400 mt-1 truncate" title={state.reason || pkg.install_disabled_reason}>• {state.reason || pkg.install_disabled_reason}</p>
         ) : null}
       </div>
+      {guest ? (
+        <DownloadLink pkg={pkg} size="sm" tone="emerald" label="Download" className="mt-3 w-full font-bold !py-2 !text-xs sm:!text-sm" />
+      ) : (
       <div className="mt-3 flex items-stretch gap-2">
         <Button tone="emerald" size="sm" disabled={state.disabled} onClick={() => actions.run([pkg])} className="flex-1 min-w-0 font-bold !py-2 !text-xs sm:!text-sm">
           {state.label}
         </Button>
         <DownloadLink pkg={pkg} size="sm" compact />
       </div>
+      )}
     </div>
   );
 }
@@ -247,6 +258,7 @@ function FilesTable({ items }) {
 
 export default function TitleView({ id }) {
   const { ready, meta, library, eligibility, target, consoles, trophies } = useApp();
+  const { guest } = useAuth();
   const { back } = useRouter();
   const actions = useInstallActions();
   const group = useMemo(
@@ -306,7 +318,7 @@ export default function TitleView({ id }) {
                 {group.isBaseInstalled && <Chip tone="emerald">Base Installed{group.installedVersion ? ` (${group.installedVersion})` : ''}</Chip>}
               </div>
 
-              <div className="mt-4 flex items-center gap-2.5 text-xs text-zinc-400 flex-wrap">
+              {!guest && <div className="mt-4 flex items-center gap-2.5 text-xs text-zinc-400 flex-wrap">
                 <span className="font-dot text-[13px] uppercase text-zinc-500">Target</span>
                 {target ? (
                   <>
@@ -323,9 +335,9 @@ export default function TitleView({ id }) {
                 ) : (
                   <Link to="/consoles?add=1" className="text-blue-300 hover:text-blue-200 underline underline-offset-2">Add a console to install</Link>
                 )}
-              </div>
+              </div>}
 
-              {!group.isBaseInstalled && !base && (updates.length > 0 || dlcs.length > 0) && (
+              {!guest && !group.isBaseInstalled && !base && (updates.length > 0 || dlcs.length > 0) && (
                 <p className="text-xs text-amber-300 mt-3 font-medium">Base package is required to install updates and DLC.</p>
               )}
             </div>
@@ -333,7 +345,13 @@ export default function TitleView({ id }) {
 
           {/* Base action */}
           <div className="shrink-0 w-full lg:w-auto lg:min-w-[19rem] space-y-2.5">
-            {!base ? (
+            {guest ? (
+              base ? (
+                <DownloadLink pkg={base} size="lg" tone="primary" label={`Download base .pkg (${formatBytes(base.file_size)})`} className="w-full font-bold" />
+              ) : (
+                <div className="px-5 py-3 rounded bg-white/5 border border-white/10 text-sm font-medium text-zinc-400 text-center">No Base PKG in Library</div>
+              )
+            ) : !base ? (
               <div className="px-5 py-3 rounded bg-white/5 border border-white/10 text-sm font-medium text-zinc-400 text-center">No Base PKG in Library</div>
             ) : baseDone ? (
               <div className="px-6 py-3 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-base font-bold flex items-center justify-center gap-2">
@@ -359,8 +377,8 @@ export default function TitleView({ id }) {
                 </Button>
               </div>
             )}
-            {base && <DownloadLink pkg={base} size="sm" label={`Download base .pkg (${formatBytes(base.file_size)})`} className="w-full" />}
-            <UninstallAction group={group} />
+            {!guest && base && <DownloadLink pkg={base} size="sm" label={`Download base .pkg (${formatBytes(base.file_size)})`} className="w-full" />}
+            {!guest && <UninstallAction group={group} />}
           </div>
         </div>
 

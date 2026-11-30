@@ -2,6 +2,7 @@
 // compare it against the target console. Layout follows PKG Manager's package grid.
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
+import { useAuth } from '../lib/auth.jsx';
 import { Link, titlePath } from '../lib/router.jsx';
 import { groupTitles, PENDING_STATES } from '../lib/titles.js';
 import { formatBytes, plural, isOutdated, tooOldText } from '../lib/format.js';
@@ -98,6 +99,9 @@ function ScanPanel({ scan }) {
 
 export default function LibraryView() {
   const { ready, library, settings, target, consoles, eligibility, pendingInstalls, rescan, refreshConsole } = useApp();
+  // Guests can't read the settings or scan; the library's own folder list tells whether there are folders.
+  const { guest } = useAuth();
+  const hasFolders = guest ? library.roots.length > 0 || library.packages.length > 0 : settings.libraryPaths.length > 0;
   const [query, setQuery] = useState('');
   const [platform, setPlatform] = usePersisted('pkgshelf.platform', 'all');
   const [sortBy, setSortBy] = usePersisted('pkgshelf.sort', 'name-asc');
@@ -198,16 +202,18 @@ export default function LibraryView() {
             </select>
           </label>
 
-          <Button size="sm" onClick={rescan} disabled={scanning} className="!py-2">
-            <Icon name="refresh" className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
-            {scanning ? 'Scanning...' : 'Rescan'}
-          </Button>
+          {!guest && (
+            <Button size="sm" onClick={rescan} disabled={scanning} className="!py-2">
+              <Icon name="refresh" className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
+              {scanning ? 'Scanning...' : 'Rescan'}
+            </Button>
+          )}
         </div>
       </div>
 
       {scanning && <ScanPanel scan={library.scan} />}
 
-      {!consoles.length && library.packages.length > 0 && (
+      {!guest && !consoles.length && library.packages.length > 0 && (
         <Banner tone="blue" icon="info" action={<Link to="/consoles?add=1" className="ps5-focus-item shrink-0 px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold text-center">Add console</Link>}>
           Register a console running PKG Manager to install packages and see what is already on it.
         </Banner>
@@ -221,8 +227,8 @@ export default function LibraryView() {
         </Banner>
       )}
 
-      {!settings.libraryPaths.length ? (
-        <EmptyState glyph="folder" title="No library folders" action={<Link to="/settings" className="ps5-focus-item px-5 py-2.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold">Add a folder</Link>}>
+      {!hasFolders ? (
+        <EmptyState glyph="folder" title="No library folders" action={!guest && <Link to="/settings" className="ps5-focus-item px-5 py-2.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold">Add a folder</Link>}>
           Point PKG Shelf at the folders that hold your PS4 and PS5 <span className="font-mono text-zinc-300">.pkg</span> files. Sub-folders are scanned too.
         </EmptyState>
       ) : library.packages.length === 0 ? (
@@ -235,12 +241,12 @@ export default function LibraryView() {
           <EmptyState
             glyph="library"
             title="Shelf is empty"
-            action={<>
+            action={!guest && <>
               <Button tone="primary" icon="refresh" onClick={rescan}>Rescan</Button>
               <Link to="/settings" className="ps5-focus-item px-4 py-2.5 rounded bg-white/10 hover:bg-white/15 border border-white/10 text-sm font-semibold">Library folders</Link>
             </>}
           >
-            No <span className="font-mono text-zinc-300">.pkg</span> files were found in {plural(settings.libraryPaths.length, 'library folder')}.
+            No <span className="font-mono text-zinc-300">.pkg</span> files were found in {plural(guest ? library.roots.length : settings.libraryPaths.length, 'library folder')}.
           </EmptyState>
         )
       ) : groups.length === 0 ? (

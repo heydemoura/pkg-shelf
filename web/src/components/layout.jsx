@@ -2,18 +2,25 @@
 // target-console selector. Phones get a bottom tab bar.
 import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
+import { useAuth } from '../lib/auth.jsx';
 import { Link, useRouter } from '../lib/router.jsx';
 import { formatBytes } from '../lib/format.js';
 import { DotGlyph, DotMeter, Led } from './dot.jsx';
 import { Icon } from './ui.jsx';
 
+// `guest`: also shown to guests (see lib/auth.jsx).
 export const NAV = [
-  { to: '/', label: 'Library', glyph: 'library', match: (path) => path === '/' || path.startsWith('/title/') },
+  { to: '/', label: 'Library', glyph: 'library', guest: true, match: (path) => path === '/' || path.startsWith('/title/') },
   { to: '/installs', label: 'Installs', glyph: 'installs', match: (path) => path.startsWith('/installs') },
   { to: '/trophies', label: 'Trophies', glyph: 'trophies', match: (path) => path.startsWith('/trophies') },
   { to: '/consoles', label: 'Consoles', glyph: 'consoles', match: (path) => path.startsWith('/consoles') },
-  { to: '/settings', label: 'Settings', glyph: 'settings', match: (path) => path.startsWith('/settings') },
+  { to: '/settings', label: 'Settings', glyph: 'settings', guest: true, match: (path) => path.startsWith('/settings') },
 ];
+
+function useNav() {
+  const { guest } = useAuth();
+  return guest ? NAV.filter((item) => item.guest) : NAV;
+}
 
 export function consoleTone(console_) {
   if (!console_) return 'offline';
@@ -130,6 +137,8 @@ export function ConsolePicker({ compact = false }) {
 export function Header() {
   const { path } = useRouter();
   const summary = useInstallSummary();
+  const { guest } = useAuth();
+  const nav = useNav();
   return (
     <header className="border-b border-white/10 bg-ps-surface px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sticky top-0 z-30">
       <div className="w-full flex items-center justify-between gap-4">
@@ -141,7 +150,7 @@ export function Header() {
         </Link>
 
         <nav className="hidden md:flex items-center gap-1 lg:gap-2" aria-label="Main">
-          {NAV.map((item) => {
+          {nav.map((item) => {
             const active = item.match(path);
             return (
               <Link
@@ -163,8 +172,16 @@ export function Header() {
           })}
         </nav>
 
-        <div className="hidden md:block"><ConsolePicker /></div>
-        <div className="md:hidden"><ConsolePicker compact /></div>
+        {guest ? (
+          <span className="px-3 py-2 rounded border border-white/15 bg-white/5 text-xs font-bold text-zinc-200 flex items-center gap-2 whitespace-nowrap" title="Signed in with the guest password: browsing and downloads only">
+            <Led tone="idle" />Guest
+          </span>
+        ) : (
+          <>
+            <div className="hidden md:block"><ConsolePicker /></div>
+            <div className="md:hidden"><ConsolePicker compact /></div>
+          </>
+        )}
       </div>
     </header>
   );
@@ -173,9 +190,10 @@ export function Header() {
 export function BottomNav() {
   const { path } = useRouter();
   const summary = useInstallSummary();
+  const nav = useNav();
   return (
-    <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-ps-surface/95 backdrop-blur border-t border-white/10 grid grid-cols-5 pb-[env(safe-area-inset-bottom)]" aria-label="Main">
-      {NAV.map((item) => {
+    <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-ps-surface/95 backdrop-blur border-t border-white/10 grid pb-[env(safe-area-inset-bottom)]" style={{ gridTemplateColumns: `repeat(${nav.length}, minmax(0, 1fr))` }} aria-label="Main">
+      {nav.map((item) => {
         const active = item.match(path);
         return (
           <Link key={item.to} to={item.to} aria-current={active ? 'page' : undefined} className={`relative flex flex-col items-center gap-1.5 pt-2.5 pb-2 ${active ? 'text-white' : 'text-zinc-500'}`}>

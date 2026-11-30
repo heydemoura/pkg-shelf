@@ -6,6 +6,7 @@ import { plural, timeAgo } from '../lib/format.js';
 import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
 import { Banner, Button, Icon, IconButton, Modal, inputClass } from '../components/ui.jsx';
 import { useInstall } from '../lib/install.js';
+import { useAuth } from '../lib/auth.jsx';
 
 const INTERVAL_LABEL = { 0: 'Only when I press Rescan', 5: 'Every 5 minutes', 10: 'Every 10 minutes', 30: 'Every 30 minutes', 60: 'Every hour', 360: 'Every 6 hours', 1440: 'Once a day' };
 const TROPHY_INTERVAL_LABEL = { 0: 'Only when I press Sync', 5: 'Every 5 minutes', 15: 'Every 15 minutes', 30: 'Every 30 minutes', 60: 'Every hour' };
@@ -107,12 +108,40 @@ function InstallApp() {
 }
 
 // Asking for a password on new browsers and devices (see server/auth.js).
-const PASSWORD_DIALOGS = {
-  set: { title: 'Set password', fields: ['password', 'repeat'], action: 'Set password' },
-  change: { title: 'Change password', fields: ['current', 'password', 'repeat'], action: 'Change password' },
-  remove: { title: 'Remove password', fields: ['current'], action: 'Remove password' },
-};
 const FIELD_LABELS = { current: 'Current password', password: 'New password', repeat: 'New password again' };
+const GUEST_LABELS = { current: 'Your password', password: 'Guest password', repeat: 'Guest password again' };
+const PASSWORD_DIALOGS = {
+  set: {
+    title: 'Set password', fields: ['password', 'repeat'], action: 'Set password',
+    note: 'Every other browser and device will ask for it. Forgot it? Run PKG Shelf once with --clear-password.',
+    submit: (values) => api.setPassword(undefined, values.password),
+  },
+  change: {
+    title: 'Change password', fields: ['current', 'password', 'repeat'], action: 'Change password',
+    note: 'Other browsers and devices are signed out and ask for the new password. Guests stay signed in.',
+    submit: (values) => api.setPassword(values.current, values.password),
+  },
+  remove: {
+    title: 'Remove password', fields: ['current'], action: 'Remove password', danger: true,
+    note: 'PKG Shelf will open for anyone who can reach it, as before. The guest password goes too.',
+    submit: (values) => api.removePassword(values.current),
+  },
+  'guest-set': {
+    title: 'Set guest password', fields: ['password', 'repeat', 'current'], action: 'Set guest password', labels: GUEST_LABELS,
+    note: 'Whoever signs in with it can browse the library and download packages. They don\'t see your consoles, what is installed on them, or installs.',
+    submit: (values) => api.setGuestPassword(values.current, values.password),
+  },
+  'guest-change': {
+    title: 'Change guest password', fields: ['password', 'repeat', 'current'], action: 'Change guest password', labels: GUEST_LABELS,
+    note: 'Guests are signed out and ask for the new guest password.',
+    submit: (values) => api.setGuestPassword(values.current, values.password),
+  },
+  'guest-remove': {
+    title: 'Remove guest password', fields: ['current'], action: 'Remove guest password', danger: true, labels: GUEST_LABELS,
+    note: 'Guests are signed out and can\'t sign in again.',
+    submit: (values) => api.removeGuestPassword(values.current),
+  },
+};
 
 function PasswordDialog({ mode, onClose, onDone }) {
   const dialog = PASSWORD_DIALOGS[mode];
@@ -128,8 +157,7 @@ function PasswordDialog({ mode, onClose, onDone }) {
     }
     setBusy(true);
     try {
-      const result = mode === 'remove' ? await api.removePassword(values.current) : await api.setPassword(values.current || undefined, values.password);
-      onDone(result);
+      onDone(await dialog.submit(values));
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
@@ -141,14 +169,14 @@ function PasswordDialog({ mode, onClose, onDone }) {
       onClose={onClose}
       footer={<>
         <Button tone="ghost" onClick={onClose}>Cancel</Button>
-        <Button tone={mode === 'remove' ? 'danger' : 'primary'} onClick={submit} busy={busy}>{dialog.action}</Button>
+        <Button tone={dialog.danger ? 'danger' : 'primary'} onClick={submit} busy={busy}>{dialog.action}</Button>
       </>}
     >
       <form onSubmit={submit} className="space-y-4">
         <input type="text" name="username" value="PKG Shelf" autoComplete="username" readOnly tabIndex={-1} aria-hidden="true" className="sr-only" />
         {dialog.fields.map((field, index) => (
           <label key={field} className="block space-y-1.5">
-            <span className="text-xs font-semibold text-zinc-300">{FIELD_LABELS[field]}</span>
+            <span className="text-xs font-semibold text-zinc-300">{(dialog.labels || FIELD_LABELS)[field]}</span>
             <input
               className={`${inputClass} !font-sans`}
               type="password"
@@ -159,11 +187,7 @@ function PasswordDialog({ mode, onClose, onDone }) {
             />
           </label>
         ))}
-        <p className="text-xs text-zinc-500 leading-relaxed">
-          {mode === 'remove' ? 'PKG Shelf will open for anyone who can reach it, as before.'
-            : mode === 'change' ? 'Other browsers and devices are signed out and ask for the new password.'
-            : 'Every other browser and device will ask for it. Forgot it? Run PKG Shelf once with --clear-password.'}
-        </p>
+        <p className="text-xs text-zinc-500 leading-relaxed">{dialog.note}</p>
         {error && <Banner tone="rose">{error}</Banner>}
         <button type="submit" hidden aria-hidden="true" />
       </form>
@@ -174,14 +198,27 @@ function PasswordDialog({ mode, onClose, onDone }) {
 function PasswordSettings() {
   const { toast } = useApp();
   const [enabled, setEnabled] = useState(null);
+  const [guestEnabled, setGuestEnabled] = useState(false);
   const [dialog, setDialog] = useState(null);
   useEffect(() => {
-    api.auth().then((state) => setEnabled(state.enabled)).catch(() => {});
+    api.auth().then((state) => {
+      setEnabled(state.enabled);
+      setGuestEnabled(Boolean(state.guestEnabled));
+    }).catch(() => {});
   }, []);
   const done = (message) => (result) => {
     setEnabled(result.enabled);
+    setGuestEnabled(Boolean(result.guestEnabled));
     setDialog(null);
     toast(message, 'success');
+  };
+  const MESSAGES = {
+    set: 'Password set. Other browsers will ask for it.',
+    change: 'Password changed. Other browsers were signed out.',
+    remove: 'Password removed.',
+    'guest-set': 'Guest password set. Guests can browse and download.',
+    'guest-change': 'Guest password changed. Guests were signed out.',
+    'guest-remove': 'Guest password removed.',
   };
   const signOut = async () => {
     await api.logout().catch(() => {});
@@ -189,6 +226,7 @@ function PasswordSettings() {
   };
   if (enabled === null) return null;
   return (
+    <>
     <section className="space-y-4">
       <SectionHeading tone="zinc">Password</SectionHeading>
       <div className="rounded bg-ps-card border border-white/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -212,14 +250,62 @@ function PasswordSettings() {
           )}
         </div>
       </div>
-      {dialog && (
-        <PasswordDialog
-          mode={dialog}
-          onClose={() => setDialog(null)}
-          onDone={done(dialog === 'set' ? 'Password set. Other browsers will ask for it.' : dialog === 'change' ? 'Password changed. Other browsers were signed out.' : 'Password removed.')}
-        />
-      )}
     </section>
+    <section className="space-y-4">
+      <SectionHeading tone="zinc">Guest access</SectionHeading>
+      <div className="rounded bg-ps-card border border-white/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-white flex items-center gap-2">
+            <Led tone={guestEnabled ? 'online' : 'offline'} />{guestEnabled ? 'Guest password on' : 'No guest password'}
+          </div>
+          <div className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+            {!enabled ? 'Set your own password first. Then a guest password lets others browse the library and download packages.'
+              : guestEnabled ? 'Guests sign in with it on the same screen. They can browse the library and download packages, nothing about your consoles.'
+              : 'A second password for others: they can browse the library and download packages, but not see or use your consoles.'}
+          </div>
+        </div>
+        {enabled && (
+          <div className="flex flex-wrap gap-2.5 shrink-0">
+            {guestEnabled ? (
+              <>
+                <Button icon="lock" onClick={() => setDialog('guest-change')}>Change</Button>
+                <Button tone="danger" onClick={() => setDialog('guest-remove')}>Remove</Button>
+              </>
+            ) : (
+              <Button tone="primary" icon="lock" className="font-bold" onClick={() => setDialog('guest-set')}>Set guest password</Button>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+    {dialog && <PasswordDialog mode={dialog} onClose={() => setDialog(null)} onDone={done(MESSAGES[dialog])} />}
+    </>
+  );
+}
+
+// What a guest sees in Settings: who they are, signing out, installing the app.
+function GuestSettings() {
+  const signOut = async () => {
+    await api.logout().catch(() => {});
+    locked();
+  };
+  return (
+    <div className="max-w-4xl mx-auto space-y-8">
+      <div className="border-b border-white/10 pb-5">
+        <h2 className="font-dot text-3xl sm:text-4xl uppercase text-white leading-none">Settings</h2>
+      </div>
+      <section className="space-y-4">
+        <SectionHeading tone="zinc">Access</SectionHeading>
+        <div className="rounded bg-ps-card border border-white/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-semibold text-white flex items-center gap-2"><Led tone="idle" />Signed in as a guest</div>
+            <div className="text-xs text-zinc-500 mt-0.5 leading-relaxed">You can browse the library and download packages. Consoles and installs are for the owner.</div>
+          </div>
+          <Button icon="logout" onClick={signOut} className="shrink-0">Sign out</Button>
+        </div>
+      </section>
+      <InstallApp />
+    </div>
   );
 }
 
@@ -228,6 +314,7 @@ export default function SettingsView() {
   const [draft, setDraft] = useState('');
   const [browsing, setBrowsing] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
+  const { guest } = useAuth();
   const scan = library.scan;
 
   const addFolder = async (folder) => {
@@ -244,6 +331,8 @@ export default function SettingsView() {
     }
   };
   const removeFolder = (folder) => saveSettings({ libraryPaths: settings.libraryPaths.filter((entry) => entry !== folder) });
+
+  if (guest) return <GuestSettings />;
 
   return (
     <div className="max-w-4xl mx-auto space-y-8">

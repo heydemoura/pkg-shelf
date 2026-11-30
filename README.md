@@ -41,7 +41,8 @@ Every page and state is in [docs/screenshots](docs/screenshots).
   console's own trophy files over FTP and kept on the server. Syncs on its own every 15
   minutes by default, when a console comes online and when you open a trophy page. See
   [docs/trophies.md](docs/trophies.md).
-- Optional password: a login screen on new browsers and devices. See [Password](#password).
+- Optional password: a login screen on new browsers and devices, and an optional guest password
+  that only allows browsing and downloads. See [Password](#password).
 - Works on phones.
 
 ## Requirements
@@ -92,13 +93,28 @@ public; they hold no data.
 - A session lasts 180 days and is renewed each time the app opens. The installed phone app
   stays signed in.
 - Changing or removing the password needs the current one, and signs every other browser
-  out at once.
+  out at once. Removing it also removes the guest password.
 - After five wrong passwords from one address, each further try waits longer (2 s, 4 s, …
   up to 5 minutes).
 - The password is stored as an scrypt hash in `<data>/auth.json`, readable only by PKG
   Shelf's user.
 - Forgot it? Stop PKG Shelf, run it once with `--clear-password` (and the same `--data`),
-  then start it again.
+  then start it again. This clears the guest password too.
+
+#### Guest access
+
+With your password set, **Settings → Guest access** adds a second password for others. Guests
+sign in on the same login screen; the password they type decides who they are.
+
+- Guests can browse the library and download packages. They don't see consoles, what is
+  installed on them, installs, uninstalls, trophies or settings, and can't change anything.
+- The server enforces it: a guest session reaches only the library, its icons, package
+  downloads and the library's live updates. Every other API call answers `403`, and the
+  live event stream carries nothing about consoles.
+- Setting, changing or removing the guest password needs your own password. Changing or
+  removing it signs guests out; your sessions stay. Changing yours signs other admins out,
+  not guests.
+- The guest password has to differ from yours.
 
 ### Running as a service
 

@@ -10,6 +10,10 @@ import { Auth } from '../server/auth.js';
 import { loadConfig } from '../server/config.js';
 
 const CHEAP_HASH = { N: 1024, r: 8, p: 1, keyLength: 32 }; // the real cost is 16x; tests need speed
+// What GET /api/auth (and the password calls) answer.
+const OPEN = { enabled: false, authenticated: true, role: 'admin', guestEnabled: false };
+const ADMIN = { enabled: true, authenticated: true, role: 'admin', guestEnabled: false };
+const LOCKED = { enabled: true, authenticated: false, role: null };
 
 async function start(t, dataDir) {
   const dir = dataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'pkgshelf-auth-'));
@@ -47,7 +51,7 @@ async function start(t, dataDir) {
 
 test('without a password everything is open, as before', async (t) => {
   const { call } = await start(t);
-  assert.deepEqual((await call('GET', '/api/auth')).body, { enabled: false, authenticated: true });
+  assert.deepEqual((await call('GET', '/api/auth')).body, OPEN);
   assert.equal((await call('GET', '/api/library')).status, 200);
   assert.equal((await call('POST', '/api/auth/login', { body: { password: 'anything' } })).status, 200);
 });
@@ -56,7 +60,7 @@ test('a password locks the API, while the page and its files stay public', async
   const { call } = await start(t);
   assert.match((await call('PUT', '/api/auth/password', { body: { password: 'abc' } })).body.error, /at least 6 characters/);
   const set = await call('PUT', '/api/auth/password', { body: { password: 'open sesame' } });
-  assert.deepEqual([set.status, set.body], [200, { enabled: true, authenticated: true }]);
+  assert.deepEqual([set.status, set.body], [200, ADMIN]);
   assert.match(set.setCookie, /^pkgshelf_session=[^;]+; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Strict$/, 'no Secure over plain http');
 
   for (const route of ['/api/library', '/api/meta', '/api/settings', '/api/consoles', '/api/events', '/api/icons/abc', '/api/trophies', '/api/packages/abc/download']) {
@@ -69,9 +73,9 @@ test('a password locks the API, while the page and its files stay public', async
   assert.equal((await call('GET', '/manifest.webmanifest')).status, 200);
 
   assert.equal((await call('GET', '/api/library', { cookie: set.cookie })).status, 200);
-  assert.deepEqual((await call('GET', '/api/auth')).body, { enabled: true, authenticated: false });
+  assert.deepEqual((await call('GET', '/api/auth')).body, LOCKED);
   const renewed = await call('GET', '/api/auth', { cookie: set.cookie });
-  assert.deepEqual(renewed.body, { enabled: true, authenticated: true });
+  assert.deepEqual(renewed.body, ADMIN);
   assert.match(renewed.cookie, /^pkgshelf_session=.+/, 'opening the app renews the session');
 
   const [expires, nonce, signature] = set.cookie.split('=')[1].split('.');
@@ -92,7 +96,7 @@ test('wrong passwords are refused, then slowed down; the right one gives a sessi
   assert.ok(Number(braked.headers.get('retry-after')) >= 1);
   await new Promise((resolve) => setTimeout(resolve, 2100));
   const right = await call('POST', '/api/auth/login', { body: { password: 'open sesame' } });
-  assert.deepEqual([right.status, right.body], [200, { enabled: true, authenticated: true }]);
+  assert.deepEqual([right.status, right.body], [200, ADMIN]);
   assert.equal((await call('GET', '/api/library', { cookie: right.cookie })).status, 200);
   const out = await call('POST', '/api/auth/logout', { cookie: right.cookie });
   assert.match(out.setCookie, /^pkgshelf_session=; Path=\/; Max-Age=0;/);
@@ -131,7 +135,7 @@ test('removing the password needs the current one and opens PKG Shelf again', as
   assert.equal((await call('POST', '/api/auth/password/remove', { body: { current: 'open sesame' } })).status, 401, 'needs a session');
   assert.equal((await call('POST', '/api/auth/password/remove', { cookie: session, body: { current: 'nope' } })).status, 403);
   const removed = await call('POST', '/api/auth/password/remove', { cookie: session, body: { current: 'open sesame' } });
-  assert.deepEqual(removed.body, { enabled: false, authenticated: true });
+  assert.deepEqual(removed.body, OPEN);
   assert.match(removed.setCookie, /Max-Age=0/);
   assert.equal((await call('GET', '/api/library')).status, 200);
 });
@@ -148,7 +152,7 @@ test('the password and sessions survive a restart; the cookie is Secure behind a
   await first.stop();
 
   const second = await start(t, dir);
-  assert.deepEqual((await second.call('GET', '/api/auth', { cookie: set.cookie })).body, { enabled: true, authenticated: true });
+  assert.deepEqual((await second.call('GET', '/api/auth', { cookie: set.cookie })).body, ADMIN);
   assert.equal((await second.call('GET', '/api/library')).status, 401);
 });
 
@@ -165,7 +169,7 @@ test('--clear-password removes a forgotten password', async (t) => {
   assert.equal(new Auth({ dataDir: config.dataDir }).clearPassword(), false, 'nothing left to clear');
 
   const again = await start(t, dir);
-  assert.deepEqual((await again.call('GET', '/api/auth')).body, { enabled: false, authenticated: true });
+  assert.deepEqual((await again.call('GET', '/api/auth')).body, OPEN);
   assert.equal((await again.call('PUT', '/api/auth/password', { body: { password: 'brand new' } })).status, 200);
   assert.equal((await again.call('GET', '/api/library', { cookie: session })).status, 401, 'old sessions stay dead');
 });

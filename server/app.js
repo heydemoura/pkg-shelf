@@ -16,6 +16,18 @@ import { Auth } from './auth.js';
 const SCAN_INTERVALS = [0, 5, 10, 30, 60, 360, 1440];
 // API routes that work without a session when a password is set.
 const OPEN_ROUTES = new Set(['/api/auth', '/api/auth/login', '/api/auth/logout']);
+// All a guest may use: the library and its package files. Nothing about
+// consoles, installs or trophies; everything else answers 403.
+const GUEST_ROUTES = [
+  ['GET', /^\/api\/meta$/],
+  ['GET', /^\/api\/library$/],
+  ['GET', /^\/api\/icons\/[^/]+$/],
+  ['GET', /^\/api\/packages\/[^/]+\/download$/],
+  ['HEAD', /^\/api\/packages\/[^/]+\/download$/],
+  ['GET', /^\/api\/events$/],
+];
+const GUEST_EVENTS = new Set(['library']);
+const guestMay = (method, pathname) => GUEST_ROUTES.some(([allowed, pattern]) => allowed === method && pattern.test(pathname));
 // Automatic trophy sync, in minutes (0 = only when asked).
 const TROPHY_SYNC_INTERVALS = [0, 5, 15, 30, 60];
 
@@ -77,7 +89,7 @@ export async function createApp(config, overrides = {}) {
   const uninstaller = new Uninstaller({ consoles, installs, library, ...overrides.uninstall });
   // Installs queued while a console uninstalls a game wait for it to finish.
   installs.hold = (consoleId) => uninstaller.running(consoleId);
-  const hub = new EventHub();
+  const hub = new EventHub({ allow: (role, event) => role !== 'guest' || GUEST_EVENTS.has(event) });
   const auth = new Auth({ dataDir: config.dataDir, ...overrides.auth });
   // A new or removed password ends every live stream; other browsers then have to sign in again.
   auth.onChange = () => hub.drop();
@@ -119,6 +131,8 @@ export async function createApp(config, overrides = {}) {
   router.post('/api/auth/logout', ({ req, res }) => auth.logout(req, res));
   router.put('/api/auth/password', ({ req, res, body }) => auth.setPassword(req, res, body));
   router.post('/api/auth/password/remove', ({ req, res, body }) => auth.removePassword(req, res, body));
+  router.put('/api/auth/guest-password', ({ req, res, body }) => auth.setGuestPassword(req, res, body));
+  router.post('/api/auth/guest-password/remove', ({ req, res, body }) => auth.removeGuestPassword(req, res, body));
 
   // ---- library -------------------------------------------------------------
   router.get('/api/library', () => library.snapshot());
@@ -223,13 +237,17 @@ export async function createApp(config, overrides = {}) {
   });
 
   router.get('/api/events', ({ req, res }) => {
+    const role = auth.role(req);
+    const admin = role !== 'guest';
     hub.attach(req, res, [
       ['library', library.status()],
-      ['consoles', consoles.list()],
-      ['installs', installs.list()],
-      ['trophies', { revision: trophies.revision }],
-      ['uninstalls', uninstaller.list()],
-    ]);
+      ...(admin ? [
+        ['consoles', consoles.list()],
+        ['installs', installs.list()],
+        ['trophies', { revision: trophies.revision }],
+        ['uninstalls', uninstaller.list()],
+      ] : []),
+    ], role);
   });
 
   const server = http.createServer(async (req, res) => {
@@ -237,8 +255,13 @@ export async function createApp(config, overrides = {}) {
     try {
       if (url.pathname.startsWith('/api/')) {
         assertSameOrigin(req);
-        // With a password set, only the sign-in calls work without a session.
-        if (!OPEN_ROUTES.has(url.pathname) && !auth.check(req)) throw new HttpError(401, 'Password required');
+        // With a password set, only the sign-in calls work without a session,
+        // and a guest only gets the library and its files.
+        if (!OPEN_ROUTES.has(url.pathname)) {
+          const role = auth.role(req);
+          if (!role) throw new HttpError(401, 'Password required');
+          if (role === 'guest' && !guestMay(req.method, url.pathname)) throw new HttpError(403, 'Guests can only browse and download packages');
+        }
         if (!await router.handle(req, res, url)) throw new HttpError(404, 'Not found');
         return;
       }
