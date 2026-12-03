@@ -91,3 +91,25 @@ test('without --desktop there is nothing to stop', async (t) => {
   assert.equal((await (await fetch(`${base}/api/meta`)).json()).desktop, false);
   assert.equal((await fetch(`${base}/api/app/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 404);
 });
+
+test('the folder browser skips linked folders that cannot be opened', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkgshelf-desktop-'));
+  const browse = path.join(dir, 'browse');
+  fs.mkdirSync(path.join(browse, 'Games'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'locked'));
+  fs.chmodSync(path.join(dir, 'locked'), 0o000); // like Windows' "Application Data" links
+  fs.symlinkSync(path.join(dir, 'locked'), path.join(browse, 'Locked link'));
+  fs.symlinkSync(path.join(browse, 'Games'), path.join(browse, 'Games link'));
+  t.after(() => {
+    fs.chmodSync(path.join(dir, 'locked'), 0o755);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const port = await freePort();
+  const server = run(['--host', '127.0.0.1', '--port', String(port), '--data', path.join(dir, 'data')]);
+  t.after(() => server.child.kill());
+  await server.ready;
+  const base = `http://127.0.0.1:${port}`;
+  const listing = await (await fetch(`${base}/api/fs?path=${encodeURIComponent(browse)}`)).json();
+  assert.deepEqual(listing.folders.map((folder) => folder.name), ['Games', 'Games link']);
+  assert.equal((await (await fetch(`${base}/api/meta`)).json()).platform, process.platform);
+});

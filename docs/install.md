@@ -34,6 +34,9 @@ them. It only reads them; it never moves, renames or changes a file.
 2. The program isn't signed, so Windows may say *Windows protected your PC*:
    choose **More info**, then **Run anyway**.
 3. A window opens with PKG Shelf's address, and PKG Shelf opens in your browser.
+   The very first start of a new download can take half a minute while
+   Microsoft Defender checks the program; after that it starts in about half a
+   second.
    Leave the window open while you use PKG Shelf: closing it stops PKG Shelf.
    Running the program again while PKG Shelf runs just opens it in the browser.
 4. Windows asks whether PKG Shelf may use the network. Allow private networks if

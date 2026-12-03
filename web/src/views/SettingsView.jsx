@@ -476,7 +476,7 @@ export default function SettingsView() {
         </div>
 
         <form className="flex flex-col sm:flex-row gap-2.5" onSubmit={(event) => { event.preventDefault(); void addFolder(); }}>
-          <input className={`${inputClass} flex-1`} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="/mnt/games/pkg" spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-label="Folder path" />
+          <input className={`${inputClass} flex-1`} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={meta?.platform === 'win32' ? 'D:\\Games\\PS5' : '/mnt/games/pkg'} spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-label="Folder path" />
           <div className="flex gap-2.5">
             <Button icon="folder" onClick={() => setBrowsing(true)} className="flex-1 sm:flex-none">Browse</Button>
             <Button tone="primary" icon="plus" type="submit" disabled={!draft.trim()} className="flex-1 sm:flex-none font-bold">Add folder</Button>

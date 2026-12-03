@@ -84,6 +84,11 @@ async function browseFolder(requested) {
     let directory = entry.isDirectory();
     if (entry.isSymbolicLink()) {
       try { directory = (await fs.promises.stat(path.join(folder, entry.name))).isDirectory(); } catch { continue; }
+      // Links to folders that can't be read are dead ends: Windows' old
+      // compatibility links ("Application Data", "Documents and Settings").
+      if (directory) {
+        try { await (await fs.promises.opendir(path.join(folder, entry.name))).close(); } catch { continue; }
+      }
     }
     if (directory) folders.push({ name: entry.name, path: path.join(folder, entry.name) });
     else if (/\.pkg$/i.test(entry.name)) packages++;
@@ -146,6 +151,7 @@ export async function createApp(config, overrides = {}) {
     name: 'PKG Shelf',
     version: config.version,
     desktop: Boolean(config.desktop),
+    platform: process.platform, // for example paths in the interface
     parser: UPSTREAM,
     scanIntervals: SCAN_INTERVALS,
     trophySyncIntervals: TROPHY_SYNC_INTERVALS,

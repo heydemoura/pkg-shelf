@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -242,11 +241,9 @@ test('an update without its base fails with the console\'s own reason', async (t
 
 test('an unreachable console is reported as such', async (t) => {
   const stack = await startStack(t, { registerConsole: false });
-  // A port that is closed for certain.
-  const server = net.createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
+  // A port nothing listens on: above the range Linux hands out to other
+  // tests running at the same time (up to 60999), and not one fetch refuses.
+  const port = 61999;
 
   const probe = await stack.api('POST', '/api/consoles/probe', { host: '127.0.0.1', port });
   assert.equal(probe.body.online, false);
