@@ -86,7 +86,7 @@ jobs:
           for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8833/api/auth || break; sleep 1; done
           if curl -s -o /dev/null http://127.0.0.1:8833/api/auth; then echo "::error::PKG Shelf did not quit"; exit 1; fi
           cat "$RUNNER_TEMP/appimage-data/pkg-shelf.log" 2>/dev/null || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: dist/*.AppImage
@@ -162,7 +162,7 @@ jobs:
           if (Test-Path $shortcut) { throw 'The Start menu entry stayed' }
           if (-not (Test-Path (Join-Path $data 'catalog.json'))) { throw 'Uninstalling removed the data' }
           'Installed, ran, quit and uninstalled; the data stayed.'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist/*.exe
@@ -223,10 +223,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      # By name: the run also holds docker's build record, which isn't ours to download.
+      - uses: actions/download-artifact@v8
         with:
+          name: linux
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: dist
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
