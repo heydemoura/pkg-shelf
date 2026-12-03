@@ -7,6 +7,7 @@ import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
 import { Banner, Button, Icon, IconButton, Modal, Switch, inputClass } from '../components/ui.jsx';
 import { useInstall } from '../lib/install.js';
 import { useAuth } from '../lib/auth.jsx';
+import { desktopApp } from '../lib/desktop.js';
 
 const INTERVAL_LABEL = { 0: 'Only when I press Rescan', 5: 'Every 5 minutes', 10: 'Every 10 minutes', 30: 'Every 30 minutes', 60: 'Every hour', 360: 'Every 6 hours', 1440: 'Once a day' };
 const TROPHY_INTERVAL_LABEL = { 0: 'Only when I press Sync', 5: 'Every 5 minutes', 15: 'Every 15 minutes', 30: 'Every 30 minutes', 60: 'Every hour' };
@@ -135,48 +136,32 @@ function FolderBrowser({ start, onPick, onClose }) {
   );
 }
 
-// The desktop apps (Windows, AppImage) run until stopped here, or until their
-// window is closed.
-function StopApp() {
-  const [confirming, setConfirming] = useState(false);
-  const [stopping, setStopping] = useState(false);
-  const [stopped, setStopped] = useState(false);
-  const { toast } = useApp();
-  const stop = async () => {
-    setStopping(true);
-    try {
-      await api.stopApp();
-      setStopped(true);
-      setConfirming(false);
-    } catch (error) {
-      toast(error.message, 'error');
-    }
-    setStopping(false);
-  };
+// In the desktop app's own window: where else PKG Shelf can be opened while
+// the app runs (a phone, another computer), instead of installing the page.
+function DesktopApp() {
+  const [addresses, setAddresses] = useState([]);
+  useEffect(() => {
+    desktopApp.addresses().then(setAddresses).catch(() => {});
+  }, []);
   return (
     <section className="space-y-4">
       <SectionHeading tone="zinc">PKG Shelf app</SectionHeading>
-      <div className="rounded bg-ps-card border border-white/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="text-sm font-semibold text-white">{stopped ? 'PKG Shelf has stopped' : 'Stop PKG Shelf'}</div>
-          <div className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
-            {stopped ? 'Start it again from its icon. You can close this tab.' : 'PKG Shelf runs on this computer until you stop it. Installs that are still running stop too.'}
+      <div className="rounded bg-ps-card border border-white/10 divide-y divide-dotted divide-white/10">
+        <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-white">On your phone or another computer</div>
+            <div className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+              While this app runs, PKG Shelf also opens in a browser on your network{addresses.length ? ':' : '.'}
+            </div>
+            {addresses.length > 0 && (
+              <ul className="mt-2 space-y-1">
+                {addresses.map((address) => <li key={address} className="font-mono text-sm text-zinc-200 break-all">{address}</li>)}
+              </ul>
+            )}
           </div>
+          <Button icon="external" onClick={() => desktopApp.openInBrowser()} className="shrink-0">Open in browser</Button>
         </div>
-        {!stopped && <Button tone="danger" icon="close" onClick={() => setConfirming(true)} className="shrink-0">Stop PKG Shelf</Button>}
       </div>
-      {confirming && (
-        <Modal
-          title="Stop PKG Shelf"
-          onClose={() => setConfirming(false)}
-          footer={<>
-            <Button tone="ghost" onClick={() => setConfirming(false)}>Keep running</Button>
-            <Button tone="danger" icon="close" onClick={stop} busy={stopping}>Stop</Button>
-          </>}
-        >
-          <p className="text-sm text-zinc-300 leading-relaxed">PKG Shelf stops on this computer, and this page stops working until you start it again from its icon.</p>
-        </Modal>
-      )}
     </section>
   );
 }
@@ -566,9 +551,7 @@ export default function SettingsView() {
 
       <PasswordSettings />
 
-      <InstallApp />
-
-      {meta?.desktop && <StopApp />}
+      {desktopApp ? <DesktopApp /> : <InstallApp />}
 
       {meta && (
         <section className="space-y-4">

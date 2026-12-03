@@ -150,20 +150,11 @@ export async function createApp(config, overrides = {}) {
   router.get('/api/meta', () => ({
     name: 'PKG Shelf',
     version: config.version,
-    desktop: Boolean(config.desktop),
     platform: process.platform, // for example paths in the interface
     parser: UPSTREAM,
     scanIntervals: SCAN_INTERVALS,
     trophySyncIntervals: TROPHY_SYNC_INTERVALS,
   }));
-
-  // ---- the desktop apps (--desktop): Settings > Stop PKG Shelf ---------------------
-  let stopHandler = null;
-  router.post('/api/app/stop', () => {
-    if (!config.desktop || !stopHandler) throw new HttpError(404, 'Not found');
-    setTimeout(() => stopHandler(), 200).unref?.(); // after the answer is on its way
-    return { ok: true };
-  });
 
   // ---- password (see auth.js) ---------------------------------------------------
   router.get('/api/auth', ({ req, res }) => auth.status(req, res));
@@ -348,8 +339,6 @@ export async function createApp(config, overrides = {}) {
 
   return {
     server, library, consoles, installs, settings, hltb,
-    // Called by Settings > Stop PKG Shelf in desktop mode (index.js sets it).
-    set onStop(handler) { stopHandler = handler; },
     async listen() {
       await new Promise((resolve, reject) => {
         server.once('error', reject);

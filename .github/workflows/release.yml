@@ -1,14 +1,13 @@
 # Release builds (see docs/install.md). Runs only for version tags (v1.2.3,
 # v1.2.3-rc.1) and by hand; nothing runs on pushes or pull requests.
 #
-#   apps     tests, then the Windows program and the AppImage (packaging/build.mjs),
-#            and a run of the AppImage
-#   windows  the Windows program on a real Windows machine: starts, scans packages,
-#            lists drives, stops
+#   linux    tests, the desktop app as an AppImage (desktop/build.mjs), and a run of it
+#   windows  the desktop app's installer, built and tried on Windows: install, start,
+#            scan packages, list drives, quit like the window's close button, uninstall
 #   docker   ghcr.io/<owner>/pkg-shelf for linux/amd64 and linux/arm64, then a run of it
-#   release  the GitHub release with the programs and SHA256SUMS
+#   release  the GitHub release with the installer, the AppImage and SHA256SUMS
 #
-# By hand (workflow_dispatch): apps and windows only; nothing is published.
+# By hand (workflow_dispatch): linux and windows only; nothing is published.
 name: Release
 
 on:
@@ -24,11 +23,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The smoke tests never ask the real HowLongToBeat.
+  # The test runs never ask the real HowLongToBeat.
   PKGSHELF_HLTB_URL: http://127.0.0.1:9
 
 jobs:
-  apps:
+  linux:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -39,6 +38,9 @@ jobs:
         with:
           node-version: 26
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
       - name: Version
         id: version
         run: |
@@ -55,10 +57,11 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version $version"
       - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund --prefix desktop
       - run: npm test
-      - name: Build the Windows program and the AppImage
-        run: node packaging/build.mjs --version "${{ steps.version.outputs.version }}"
-      - name: Test packages for the smoke tests
+      - name: Build the AppImage
+        run: node desktop/build.mjs --linux --version "${{ steps.version.outputs.version }}"
+      - name: Test packages
         run: |
           node --input-type=module -e "
             import { buildPkg } from './tools/make-fixtures.mjs';
@@ -70,59 +73,70 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
           app=$(ls dist/PKG-Shelf-*-x86_64.AppImage)
-          "$app" --no-open --host 127.0.0.1 --port 8833 --data "$RUNNER_TEMP/appimage-data" --library "$PWD/smoke/library" > "$RUNNER_TEMP/appimage.log" 2>&1 &
-          for i in $(seq 1 60); do
+          xvfb-run -a "$app" --port 8833 --data "$RUNNER_TEMP/appimage-data" --library "$PWD/smoke/library" > "$RUNNER_TEMP/appimage.log" 2>&1 &
+          for i in $(seq 1 90); do
             curl -sf http://127.0.0.1:8833/api/library | jq -e '.scan.scanning == false and (.packages | length) == 2' > /dev/null && break
             sleep 1
           done
-          curl -sf http://127.0.0.1:8833/api/library | jq -e '(.packages | length) == 2' > /dev/null || { cat "$RUNNER_TEMP/appimage.log"; exit 1; }
-          curl -sf http://127.0.0.1:8833/api/meta | jq -e --arg v "${{ steps.version.outputs.version }}" '.version == $v and .desktop == true'
-          curl -sf -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8833/api/app/stop
-          for i in $(seq 1 20); do curl -s -o /dev/null http://127.0.0.1:8833/api/auth || break; sleep 1; done
-          cat "$RUNNER_TEMP/appimage.log"
+          curl -sf http://127.0.0.1:8833/api/library | jq -e '(.packages | length) == 2 and (.problems | length) == 0' > /dev/null || { cat "$RUNNER_TEMP/appimage.log"; exit 1; }
+          curl -sf http://127.0.0.1:8833/api/meta | jq -e --arg v "${{ steps.version.outputs.version }}" '.version == $v and .platform == "linux"'
+          # Quit as the desktop does on log-out: SIGTERM to the app.
+          pid=$(ss -ltnp | grep ':8833 ' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')
+          kill -TERM "$pid"
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8833/api/auth || break; sleep 1; done
+          if curl -s -o /dev/null http://127.0.0.1:8833/api/auth; then echo "::error::PKG Shelf did not quit"; exit 1; fi
+          cat "$RUNNER_TEMP/appimage-data/pkg-shelf.log" 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
-          name: apps
-          path: |
-            dist/*.exe
-            dist/*.AppImage
-            dist/SHA256SUMS
+          name: linux
+          path: dist/*.AppImage
           retention-days: 7
           compression-level: 0
-      - uses: actions/upload-artifact@v4
-        with:
-          name: smoke-library
-          path: smoke/library
-          retention-days: 1
 
   windows:
-    needs: apps
+    needs: linux
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
-          name: apps
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: smoke-library
-          path: library
-      - name: Run the Windows program
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund --prefix desktop
+      - name: Build the installer
+        run: node desktop/build.mjs --windows --version "${{ needs.linux.outputs.version }}"
+      - name: Test packages
+        shell: bash
+        run: |
+          node --input-type=module -e "
+            import { buildPkg } from './tools/make-fixtures.mjs';
+            await buildPkg({ path: 'smoke/library/ps5/Smoke Test [PPSA90001].pkg', titleId: 'PPSA90001', title: 'Smoke Test', kind: 'base', size: 1048576 });
+            await buildPkg({ path: 'smoke/library/ps4/Old Smoke [CUSA90002].pkg', titleId: 'CUSA90002', title: 'Old Smoke', kind: 'base', size: 1048576 });
+          "
+      - name: Install, run, quit and uninstall
         shell: pwsh
         run: |
-          $exe = (Get-ChildItem dist\PKG-Shelf-*-windows-x64.exe | Select-Object -First 1).FullName
+          $version = '${{ needs.linux.outputs.version }}'
+          Start-Process -FilePath "dist\PKG-Shelf-Setup-$version.exe" -ArgumentList '/S' -Wait
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\pkg-shelf'
+          $app = Join-Path $installed 'PKG Shelf.exe'
+          if (-not (Test-Path $app)) { throw "Not installed: $app" }
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'PKG Shelf.lnk'
+          if (-not (Test-Path $shortcut)) { throw "No Start menu entry: $shortcut" }
           $data = Join-Path $env:RUNNER_TEMP 'pkgshelf-data'
-          $library = (Resolve-Path library).Path
-          $process = Start-Process -FilePath $exe -ArgumentList '--no-open', '--host', '127.0.0.1', '--port', '8833', '--data', $data -PassThru -RedirectStandardOutput out.log -RedirectStandardError err.log
+          $library = (Resolve-Path smoke\library).Path
+          $process = Start-Process -FilePath $app -ArgumentList '--port', '8833', '--data', $data, '--library', $library -PassThru
           $null = $process.Handle # keeps the exit code readable
           $base = 'http://127.0.0.1:8833'
           $meta = $null
           for ($i = 0; $i -lt 90 -and -not $meta; $i++) { try { $meta = Invoke-RestMethod "$base/api/meta" } catch { Start-Sleep 1 } }
-          if (-not $meta) { Get-Content out.log, err.log; throw 'PKG Shelf did not start' }
-          if ($meta.name -ne 'PKG Shelf' -or $meta.version -ne '${{ needs.apps.outputs.version }}' -or -not $meta.desktop) { throw "Unexpected /api/meta: $($meta | ConvertTo-Json)" }
-          $settings = @{ libraryPaths = @($library) } | ConvertTo-Json
-          Invoke-RestMethod -Method Put -Uri "$base/api/settings" -ContentType 'application/json' -Body $settings | Out-Null
+          if (-not $meta) { throw 'PKG Shelf did not start' }
+          if ($meta.version -ne $version -or $meta.platform -ne 'win32') { throw "Unexpected /api/meta: $($meta | ConvertTo-Json)" }
           for ($i = 0; $i -lt 60; $i++) {
             $shelf = Invoke-RestMethod "$base/api/library"
             if (-not $shelf.scan.scanning -and @($shelf.packages).Count -eq 2) { break }
@@ -133,17 +147,30 @@ jobs:
           $folders = Invoke-RestMethod "$base/api/fs?path=C:\"
           if ($folders.roots -notcontains 'C:\') { throw "Drives: $($folders.roots)" }
           "Drives: $($folders.roots -join ', ')"
-          $page = Invoke-WebRequest "$base/" -UseBasicParsing
-          if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'PKG Shelf') { throw 'The web app is not served' }
-          Invoke-RestMethod -Method Post -Uri "$base/api/app/stop" -ContentType 'application/json' -Body '{}' | Out-Null
-          if (-not $process.WaitForExit(30000)) { throw 'PKG Shelf did not stop' }
-          Get-Content out.log
-          if ($process.ExitCode -ne 0) { Get-Content err.log; throw "Exit code $($process.ExitCode)" }
-          $unpacked = Join-Path $env:LOCALAPPDATA 'PKG Shelf\app'
-          "Unpacked to: $((Get-ChildItem $unpacked).Name)"
+          # Quit like the window's close button: taskkill without /F asks the window to close.
+          taskkill /PID $process.Id | Out-Null
+          if (-not $process.WaitForExit(30000)) { throw 'PKG Shelf did not quit' }
+          if ($process.ExitCode -ne 0) { throw "Exit code $($process.ExitCode)" }
+          $answering = $true
+          try { Invoke-RestMethod "$base/api/auth" -TimeoutSec 2 | Out-Null } catch { $answering = $false }
+          if ($answering) { throw 'Still answering after quitting' }
+          Get-Content (Join-Path $env:LOCALAPPDATA 'PKG Shelf\pkg-shelf.log')
+          # The uninstaller hands over to a copy of itself: wait for the files to go.
+          Start-Process -FilePath (Join-Path $installed 'Uninstall PKG Shelf.exe') -ArgumentList '/S' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+          if (Test-Path $app) { throw 'Still installed after uninstalling' }
+          if (Test-Path $shortcut) { throw 'The Start menu entry stayed' }
+          if (-not (Test-Path (Join-Path $data 'catalog.json'))) { throw 'Uninstalling removed the data' }
+          'Installed, ran, quit and uninstalled; the data stayed.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.exe
+          retention-days: 7
+          compression-level: 0
 
   docker:
-    needs: apps
+    needs: linux
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -165,7 +192,7 @@ jobs:
           images: ghcr.io/${{ github.repository_owner }}/pkg-shelf
           flavor: latest=false
           tags: |
-            type=raw,value=${{ needs.apps.outputs.version }}
+            type=raw,value=${{ needs.linux.outputs.version }}
             type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
       - uses: docker/build-push-action@v6
@@ -173,23 +200,23 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: VERSION=${{ needs.apps.outputs.version }}
+          build-args: VERSION=${{ needs.linux.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Run the image
         run: |
-          image="ghcr.io/${{ github.repository_owner }}/pkg-shelf:${{ needs.apps.outputs.version }}"
+          image="ghcr.io/${{ github.repository_owner }}/pkg-shelf:${{ needs.linux.outputs.version }}"
           docker run -d --name smoke -p 127.0.0.1:8833:8833 -e PKGSHELF_HLTB_URL="$PKGSHELF_HLTB_URL" "$image"
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:8833/api/meta > /dev/null && break; sleep 1; done
-          curl -sf http://127.0.0.1:8833/api/meta | jq -e --arg v "${{ needs.apps.outputs.version }}" '.version == $v'
+          curl -sf http://127.0.0.1:8833/api/meta | jq -e --arg v "${{ needs.linux.outputs.version }}" '.version == $v'
           docker exec smoke id -u | grep -qx 1000
           docker stop smoke
           docker logs smoke
 
   release:
-    needs: [apps, windows, docker]
+    needs: [linux, windows, docker]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -198,16 +225,17 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: apps
           path: dist
+          merge-multiple: true
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.apps.outputs.version }}
+          VERSION: ${{ needs.linux.outputs.version }}
         run: |
+          (cd dist && sha256sum PKG-Shelf-* > SHA256SUMS && cat SHA256SUMS)
           image="ghcr.io/${{ github.repository_owner }}/pkg-shelf:$VERSION"
           cat > notes.md <<EOF
-          **Windows:** \`PKG-Shelf-$VERSION-windows-x64.exe\`. Run it; PKG Shelf opens in your browser.
+          **Windows:** \`PKG-Shelf-Setup-$VERSION.exe\` installs PKG Shelf for your user (no admin rights) and opens it.
           **Linux:** \`PKG-Shelf-$VERSION-x86_64.AppImage\`. Make it executable and run it.
           **Docker:** \`docker pull $image\`
 

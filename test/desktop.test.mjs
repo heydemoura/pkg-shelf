@@ -1,6 +1,7 @@
-// Desktop mode (--desktop), as the Windows app and the AppImage run PKG Shelf:
-// a second start shows the running one instead of failing, Settings can stop
-// it, and the folder browser lists where browsing can start over.
+// The desktop app's own logic (desktop/lib.mjs: where its files go, which
+// options reach the server, ports, the window's place) and the server parts
+// it relies on (the folder browser, the platform in /api/meta). The window
+// itself is Electron's; release builds start it on Windows and Linux.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -9,17 +10,48 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from '../server/config.js';
+import { dataFolder, homeFolder, networkAddresses, portsToTry, serverArguments, windowBounds } from '../desktop/lib.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('--desktop opens the browser unless --no-open', () => {
-  assert.deepEqual(pick(loadConfig([], {})), { desktop: false, open: false });
-  assert.deepEqual(pick(loadConfig(['--desktop'], {})), { desktop: true, open: true });
-  assert.deepEqual(pick(loadConfig(['--desktop', '--no-open'], {})), { desktop: true, open: false });
-  assert.deepEqual(pick(loadConfig(['--no-open'], {})), { desktop: false, open: false });
+test('the app keeps its files where the first builds did', () => {
+  assert.equal(homeFolder({ LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' }, 'win32'), 'C:\\Users\\me\\AppData\\Local\\PKG Shelf');
+  assert.equal(dataFolder('C:\\Users\\me\\AppData\\Local\\PKG Shelf', 'win32'), 'C:\\Users\\me\\AppData\\Local\\PKG Shelf\\data');
+  assert.equal(homeFolder({ XDG_DATA_HOME: '/home/me/.data' }, 'linux'), '/home/me/.data/pkg-shelf');
+  assert.equal(dataFolder('/home/me/.data/pkg-shelf', 'linux'), '/home/me/.data/pkg-shelf');
 });
-const pick = ({ desktop, open }) => ({ desktop, open });
+
+test('PKG Shelf options reach the server; Electron and Chromium switches do not', () => {
+  const data = '/home/me/.local/share/pkg-shelf';
+  assert.deepEqual(serverArguments([], { env: {}, data }), ['--data', data]);
+  assert.deepEqual(serverArguments(['--no-sandbox', '--port', '9000', '--enable-features=X', '--library=/games', '--trust-proxy', '10.0.0.2'], { env: {}, data }),
+    ['--port', '9000', '--library=/games', '--trust-proxy', '10.0.0.2', '--data', data]);
+  assert.deepEqual(serverArguments(['--data', '/elsewhere'], { env: {}, data }), ['--data', '/elsewhere']);
+  assert.deepEqual(serverArguments([], { env: { PKGSHELF_DATA: '/env' }, data }), []);
+  assert.deepEqual(serverArguments(['--clear-password'], { env: {}, data }), ['--clear-password', '--data', data]);
+  assert.deepEqual(serverArguments(['--port'], { env: {}, data }), ['--data', data], 'a flag without its value is dropped');
+});
+
+test('another PKG Shelf on the port: the next ten, then any free one', () => {
+  assert.deepEqual(portsToTry(8833), [8833, 8834, 8835, 8836, 8837, 8838, 8839, 8840, 8841, 8842, 8843, 0]);
+  assert.deepEqual(portsToTry(65534), [65534, 65535, 0]);
+  assert.deepEqual(portsToTry(0), [0]);
+});
+
+test('the window comes back where it was, and always fits its screen', () => {
+  const screens = [{ x: 0, y: 0, width: 1920, height: 1040 }];
+  assert.deepEqual(windowBounds(null, screens), { width: 1280, height: 860 });
+  assert.deepEqual(windowBounds(null, [{ x: 0, y: 0, width: 1280, height: 752 }]), { width: 1280, height: 752 }, 'a small screen: a smaller first window');
+  assert.deepEqual(windowBounds({ x: 100, y: 80, width: 1000, height: 700 }, screens), { x: 100, y: 80, width: 1000, height: 700 });
+  assert.deepEqual(windowBounds({ x: 2500, y: 80, width: 1000, height: 700 }, screens), { width: 1000, height: 700 }, 'a screen that is gone');
+  assert.deepEqual(windowBounds({ x: 10, y: 10, width: 200, height: 100 }, screens), { x: 10, y: 10, width: 420, height: 560 }, 'never smaller than the minimum');
+  assert.deepEqual(windowBounds({ x: 0, y: 0, width: 2500, height: 1400 }, screens), { x: 0, y: 0, width: 1920, height: 1040 }, 'never bigger than the screen');
+});
+
+test('addresses for other devices: the network ones, not loopback', () => {
+  const interfaces = { lo: [{ family: 'IPv4', address: '127.0.0.1', internal: true }], eth0: [{ family: 'IPv4', address: '192.168.0.20', internal: false }, { family: 'IPv6', address: 'fe80::1', internal: false }] };
+  assert.deepEqual(networkAddresses(8833, interfaces), ['http://192.168.0.20:8833']);
+});
 
 async function freePort() {
   const server = net.createServer();
@@ -46,51 +78,6 @@ function run(args) {
   ready.catch(() => {}); // runs that are expected to exit never get ready
   return { child, ready, exit, output: () => output };
 }
-
-test('a second desktop start shows the running PKG Shelf; Settings can stop it', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkgshelf-desktop-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const port = await freePort();
-  const args = ['--desktop', '--no-open', '--host', '127.0.0.1', '--port', String(port), '--data', path.join(dir, 'data')];
-  const first = run(args);
-  t.after(() => first.child.kill());
-  await first.ready;
-  const base = `http://127.0.0.1:${port}`;
-  assert.equal((await (await fetch(`${base}/api/meta`)).json()).desktop, true);
-  assert.match(first.output(), /Settings > Stop PKG Shelf/);
-
-  // Started again: no error, no second server, the data left alone.
-  const second = run(args);
-  assert.equal(await second.exit, 0);
-  assert.match(second.output(), new RegExp(`PKG Shelf is already running: http://localhost:${port}`));
-
-  // A plain (non-desktop) start on a busy port still says so.
-  const plain = run(['--host', '127.0.0.1', '--port', String(port), '--data', path.join(dir, 'other')]);
-  assert.equal(await plain.exit, 1);
-  assert.match(plain.output(), /already in use/);
-
-  // The folder browser offers where to start over (the drives on Windows).
-  const listing = await (await fetch(`${base}/api/fs?path=${encodeURIComponent(dir)}`)).json();
-  assert.deepEqual(listing.roots, process.platform === 'win32' ? listing.roots : ['/']);
-
-  // Settings > Stop PKG Shelf ends the process after answering.
-  const stop = await fetch(`${base}/api/app/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-  assert.deepEqual(await stop.json(), { ok: true });
-  assert.equal(await first.exit, 0);
-  assert.match(first.output(), /Stopping/);
-});
-
-test('without --desktop there is nothing to stop', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkgshelf-desktop-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const port = await freePort();
-  const server = run(['--host', '127.0.0.1', '--port', String(port), '--data', path.join(dir, 'data')]);
-  t.after(() => server.child.kill());
-  await server.ready;
-  const base = `http://127.0.0.1:${port}`;
-  assert.equal((await (await fetch(`${base}/api/meta`)).json()).desktop, false);
-  assert.equal((await fetch(`${base}/api/app/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 404);
-});
 
 test('the folder browser skips linked folders that cannot be opened', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pkgshelf-desktop-'));

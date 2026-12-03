@@ -53,18 +53,20 @@ Every page and state is in [docs/screenshots](docs/screenshots).
 
 | | |
 | --- | --- |
-| **Windows** | `PKG-Shelf-<version>-windows-x64.exe`: one program, run it |
-| **Linux** | `PKG-Shelf-<version>-x86_64.AppImage` |
-| **Docker** | `ghcr.io/heydemoura/pkg-shelf` (linux/amd64, linux/arm64) |
+| **Windows** | `PKG-Shelf-Setup-<version>.exe`: the desktop app, installed for your user |
+| **Linux** | `PKG-Shelf-<version>-x86_64.AppImage`: the desktop app |
+| **Docker** | `ghcr.io/heydemoura/pkg-shelf` (linux/amd64, linux/arm64): the server |
 
-All three carry their own Node.js. Downloads are on the Releases page; how to set each one
-up, where they keep their files and how to update them: [docs/install.md](docs/install.md).
+The desktop app (Electron) opens PKG Shelf in a window of its own, with the server inside;
+phones and other computers can still open it in a browser while it runs. Downloads are on
+the Releases page; how to set each one up, where they keep their files and how to update
+them: [docs/install.md](docs/install.md).
 To run PKG Shelf from a checkout instead, see [Quick start](#quick-start).
 
 ## Requirements
 
 - Node.js 22.12 or newer on the machine that holds the packages, when running from a
-  checkout (the Windows program, the AppImage and the Docker image bring their own). No
+  checkout (the desktop apps and the Docker image bring their own). No
   database, no native modules.
 - A PS5 running PKG Manager 1.5 or newer. PS4 packages install on a PS5 through PKG Manager
   as well; the PS4 console itself is not supported by PKG Manager.
@@ -99,8 +101,6 @@ Open `http://<server>:8833`. Then:
 | `--data` | `PKGSHELF_DATA` | `./data` | Settings, catalogue cache, icons, install history |
 | `--library` | `PKGSHELF_LIBRARY` | | Library folder added on first start (repeatable) |
 | `--clear-password` | | | Remove the password (if you forgot it) and exit |
-| `--desktop` | | | Desktop mode, as the Windows program and the AppImage run: opens PKG Shelf in the browser, opens it again instead of failing when PKG Shelf already runs, and offers *Stop PKG Shelf* in Settings |
-| `--no-open` | | | With `--desktop`: don't open the browser |
 | `--trust-proxy` | `PKGSHELF_TRUST_PROXY` | | Address of a reverse proxy in front of PKG Shelf (repeatable; commas in the variable). Wrong passwords are then counted per visitor |
 | | `PKGSHELF_HLTB_URL` | `https://howlongtobeat.com` | Where game lengths are looked up |
 
@@ -278,10 +278,11 @@ npm run dev          # server with auto-restart
 npm run dev:web      # Vite dev server for the interface, proxies /api to :8833
 npm run demo         # demo library + simulated consoles, no PS5 needed
 npm run screenshots  # regenerates docs/screenshots from the demo (needs a Chromium)
-node packaging/build.mjs   # the Windows program and the AppImage, into dist/ (Linux x64)
+npm run desktop      # the desktop app (Electron) from the checkout; needs npm ci --prefix desktop
+node desktop/build.mjs     # the desktop app for this system, into dist/ (--windows, --linux)
 ```
 
-How the programs and the Docker image are built and released: [docs/install.md](docs/install.md#building-them-yourself).
+How the desktop apps and the Docker image are built and released: [docs/install.md](docs/install.md#building-them-yourself).
 
 - `tools/mock-console.mjs` simulates the parts of PKG Manager that Direct Install touches:
   the install queue, the live upload session with its RAM window, and the read pattern of

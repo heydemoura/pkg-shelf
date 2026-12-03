@@ -10,5 +10,5 @@ data
 docs
 test
 tools
-packaging
+desktop
 *.log

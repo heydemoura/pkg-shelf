@@ -1,0 +1,19 @@
+{
+  "name": "pkg-shelf-desktop",
+  "private": true,
+  "description": "PKG Shelf as a desktop app (Electron): the server runs inside the app and its window shows it",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "allowScripts": {
+    "electron-winstaller": false
+  }
+}

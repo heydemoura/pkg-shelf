@@ -1,5 +1,5 @@
 // Renders the app icons in web/public/icons, and the desktop app icons in
-// packaging/icons, from the logo, web/public/favicon.svg, with Chromium
+// desktop/icons, from the logo, web/public/favicon.svg, with Chromium
 // (playwright-core, a dev dependency):
 //
 //   npm run icons          (CHROME=/path/to/chrome if playwright has no browser)
@@ -8,8 +8,8 @@
 // - maskable-*.png: full-bleed blue with the dots inside the safe zone (the
 //   middle 80% circle), for launchers that crop icons to their own shape.
 // - apple-touch-icon.png: full-bleed and opaque; iOS rounds it itself.
-// - packaging/icons/pkg-shelf.ico (Windows app, 16-256 px) and pkg-shelf.png
-//   (AppImage, 256 px): the logo as it is.
+// - desktop/icons/pkg-shelf.ico (Windows, 16-256 px) and pkg-shelf.png
+//   (Linux and the window, 512 px): the logo as it is.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,7 +18,7 @@ import { chromium } from 'playwright-core';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'web', 'public', 'icons');
-const DESKTOP = path.join(ROOT, 'packaging', 'icons');
+const DESKTOP = path.join(ROOT, 'desktop', 'icons');
 const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
 
 // An .ico holding PNG images, one per size (Windows Vista and later).
@@ -86,8 +86,8 @@ try {
   const images = [];
   for (const size of ICO_SIZES) images.push({ size, png: await render(logo, size, true) });
   fs.writeFileSync(path.join(DESKTOP, 'pkg-shelf.ico'), ico(images));
-  fs.writeFileSync(path.join(DESKTOP, 'pkg-shelf.png'), images.at(-1).png);
-  console.log(`packaging/icons/pkg-shelf.ico (${ICO_SIZES.join(', ')} px), pkg-shelf.png (256 px)`);
+  fs.writeFileSync(path.join(DESKTOP, 'pkg-shelf.png'), await render(logo, 512, true));
+  console.log(`desktop/icons/pkg-shelf.ico (${ICO_SIZES.join(', ')} px), pkg-shelf.png (512 px)`);
 } finally {
   await browser.close();
 }
