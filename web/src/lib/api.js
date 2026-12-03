@@ -37,6 +37,7 @@ export const api = {
   setGuestPassword: (current, password) => request('PUT', '/api/auth/guest-password', { current, password }),
   removeGuestPassword: (current) => request('POST', '/api/auth/guest-password/remove', { current }),
   meta: () => request('GET', '/api/meta'),
+  stopApp: () => request('POST', '/api/app/stop', {}),
   library: () => request('GET', '/api/library'),
   scan: () => request('POST', '/api/library/scan', {}),
   settings: () => request('GET', '/api/settings'),

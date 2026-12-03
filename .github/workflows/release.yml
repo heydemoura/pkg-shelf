@@ -1,0 +1,218 @@
+# Release builds (see docs/install.md). Runs only for version tags (v1.2.3,
+# v1.2.3-rc.1) and by hand; nothing runs on pushes or pull requests.
+#
+#   apps     tests, then the Windows program and the AppImage (packaging/build.mjs),
+#            and a run of the AppImage
+#   windows  the Windows program on a real Windows machine: starts, scans packages,
+#            lists drives, stops
+#   docker   ghcr.io/<owner>/pkg-shelf for linux/amd64 and linux/arm64, then a run of it
+#   release  the GitHub release with the programs and SHA256SUMS
+#
+# By hand (workflow_dispatch): apps and windows only; nothing is published.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The smoke tests never ask the real HowLongToBeat.
+  PKGSHELF_HLTB_URL: http://127.0.0.1:9
+
+jobs:
+  apps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+      - name: Version
+        id: version
+        run: |
+          pkg=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [[ "${version%%-*}" != "$pkg" ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match package.json ($pkg)"
+              exit 1
+            fi
+          else
+            version="$pkg-dev.$GITHUB_RUN_NUMBER"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version $version"
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - name: Build the Windows program and the AppImage
+        run: node packaging/build.mjs --version "${{ steps.version.outputs.version }}"
+      - name: Test packages for the smoke tests
+        run: |
+          node --input-type=module -e "
+            import { buildPkg } from './tools/make-fixtures.mjs';
+            await buildPkg({ path: 'smoke/library/ps5/Smoke Test [PPSA90001].pkg', titleId: 'PPSA90001', title: 'Smoke Test', kind: 'base', size: 1048576 });
+            await buildPkg({ path: 'smoke/library/ps4/Old Smoke [CUSA90002].pkg', titleId: 'CUSA90002', title: 'Old Smoke', kind: 'base', size: 1048576 });
+          "
+      - name: Run the AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          app=$(ls dist/PKG-Shelf-*-x86_64.AppImage)
+          "$app" --no-open --host 127.0.0.1 --port 8833 --data "$RUNNER_TEMP/appimage-data" --library "$PWD/smoke/library" > "$RUNNER_TEMP/appimage.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8833/api/library | jq -e '.scan.scanning == false and (.packages | length) == 2' > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8833/api/library | jq -e '(.packages | length) == 2' > /dev/null || { cat "$RUNNER_TEMP/appimage.log"; exit 1; }
+          curl -sf http://127.0.0.1:8833/api/meta | jq -e --arg v "${{ steps.version.outputs.version }}" '.version == $v and .desktop == true'
+          curl -sf -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8833/api/app/stop
+          for i in $(seq 1 20); do curl -s -o /dev/null http://127.0.0.1:8833/api/auth || break; sleep 1; done
+          cat "$RUNNER_TEMP/appimage.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apps
+          path: |
+            dist/*.exe
+            dist/*.AppImage
+            dist/SHA256SUMS
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-library
+          path: smoke/library
+          retention-days: 1
+
+  windows:
+    needs: apps
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apps
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: smoke-library
+          path: library
+      - name: Run the Windows program
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem dist\PKG-Shelf-*-windows-x64.exe | Select-Object -First 1).FullName
+          $data = Join-Path $env:RUNNER_TEMP 'pkgshelf-data'
+          $library = (Resolve-Path library).Path
+          $process = Start-Process -FilePath $exe -ArgumentList '--no-open', '--host', '127.0.0.1', '--port', '8833', '--data', $data -PassThru -RedirectStandardOutput out.log -RedirectStandardError err.log
+          $null = $process.Handle # keeps the exit code readable
+          $base = 'http://127.0.0.1:8833'
+          $meta = $null
+          for ($i = 0; $i -lt 90 -and -not $meta; $i++) { try { $meta = Invoke-RestMethod "$base/api/meta" } catch { Start-Sleep 1 } }
+          if (-not $meta) { Get-Content out.log, err.log; throw 'PKG Shelf did not start' }
+          if ($meta.name -ne 'PKG Shelf' -or $meta.version -ne '${{ needs.apps.outputs.version }}' -or -not $meta.desktop) { throw "Unexpected /api/meta: $($meta | ConvertTo-Json)" }
+          $settings = @{ libraryPaths = @($library) } | ConvertTo-Json
+          Invoke-RestMethod -Method Put -Uri "$base/api/settings" -ContentType 'application/json' -Body $settings | Out-Null
+          for ($i = 0; $i -lt 60; $i++) {
+            $shelf = Invoke-RestMethod "$base/api/library"
+            if (-not $shelf.scan.scanning -and @($shelf.packages).Count -eq 2) { break }
+            Start-Sleep 1
+          }
+          if (@($shelf.packages).Count -ne 2 -or @($shelf.problems).Count -ne 0) { throw "Library: $($shelf | ConvertTo-Json -Depth 6)" }
+          $shelf.packages | ForEach-Object { "$($_.title_id) $($_.title_name) $($_.platform) icon=$($_.has_icon) $($_.relative)" }
+          $folders = Invoke-RestMethod "$base/api/fs?path=C:\"
+          if ($folders.roots -notcontains 'C:\') { throw "Drives: $($folders.roots)" }
+          "Drives: $($folders.roots -join ', ')"
+          $page = Invoke-WebRequest "$base/" -UseBasicParsing
+          if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'PKG Shelf') { throw 'The web app is not served' }
+          Invoke-RestMethod -Method Post -Uri "$base/api/app/stop" -ContentType 'application/json' -Body '{}' | Out-Null
+          if (-not $process.WaitForExit(30000)) { throw 'PKG Shelf did not stop' }
+          Get-Content out.log
+          if ($process.ExitCode -ne 0) { Get-Content err.log; throw "Exit code $($process.ExitCode)" }
+          $unpacked = Join-Path $env:LOCALAPPDATA 'PKG Shelf\app'
+          "Unpacked to: $((Get-ChildItem $unpacked).Name)"
+
+  docker:
+    needs: apps
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/pkg-shelf
+          flavor: latest=false
+          tags: |
+            type=raw,value=${{ needs.apps.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ needs.apps.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Run the image
+        run: |
+          image="ghcr.io/${{ github.repository_owner }}/pkg-shelf:${{ needs.apps.outputs.version }}"
+          docker run -d --name smoke -p 127.0.0.1:8833:8833 -e PKGSHELF_HLTB_URL="$PKGSHELF_HLTB_URL" "$image"
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8833/api/meta > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8833/api/meta | jq -e --arg v "${{ needs.apps.outputs.version }}" '.version == $v'
+          docker exec smoke id -u | grep -qx 1000
+          docker stop smoke
+          docker logs smoke
+
+  release:
+    needs: [apps, windows, docker]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apps
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.apps.outputs.version }}
+        run: |
+          image="ghcr.io/${{ github.repository_owner }}/pkg-shelf:$VERSION"
+          cat > notes.md <<EOF
+          **Windows:** \`PKG-Shelf-$VERSION-windows-x64.exe\`. Run it; PKG Shelf opens in your browser.
+          **Linux:** \`PKG-Shelf-$VERSION-x86_64.AppImage\`. Make it executable and run it.
+          **Docker:** \`docker pull $image\`
+
+          How to install and where PKG Shelf keeps its files: [docs/install.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/install.md). Checksums are in SHA256SUMS.
+          EOF
+          prerelease=()
+          [[ "$VERSION" == *-* ]] && prerelease=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "PKG Shelf $VERSION" --notes-file notes.md --generate-notes "${prerelease[@]}"

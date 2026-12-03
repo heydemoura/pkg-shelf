@@ -1,0 +1,17 @@
+#!/bin/sh
+# PKG Shelf AppImage: Node.js and PKG Shelf inside (built by packaging/build.mjs).
+# Runs PKG Shelf in desktop mode. Settings, catalogue and icons are kept in
+# ~/.local/share/pkg-shelf unless --data or PKGSHELF_DATA says otherwise.
+HERE="$(dirname "$(readlink -f "$0")")"
+GIVEN=""
+for arg in "$@"; do
+  case "$arg" in
+    --data|--data=*) GIVEN=1 ;;
+  esac
+done
+if [ -z "$GIVEN" ] && [ -z "$PKGSHELF_DATA" ]; then
+  set -- --data "${XDG_DATA_HOME:-$HOME/.local/share}/pkg-shelf" "$@"
+fi
+# Started from the app menu there is no terminal: errors become notifications.
+export PKGSHELF_NOTIFY_ERRORS=1
+exec "$HERE/usr/bin/node" "$HERE/usr/lib/pkg-shelf/server/index.js" --desktop "$@"

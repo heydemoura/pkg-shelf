@@ -1,5 +1,6 @@
-// Renders the app icons in web/public/icons from the logo, web/public/favicon.svg,
-// with Chromium (playwright-core, a dev dependency):
+// Renders the app icons in web/public/icons, and the desktop app icons in
+// packaging/icons, from the logo, web/public/favicon.svg, with Chromium
+// (playwright-core, a dev dependency):
 //
 //   npm run icons          (CHROME=/path/to/chrome if playwright has no browser)
 //
@@ -7,6 +8,8 @@
 // - maskable-*.png: full-bleed blue with the dots inside the safe zone (the
 //   middle 80% circle), for launchers that crop icons to their own shape.
 // - apple-touch-icon.png: full-bleed and opaque; iOS rounds it itself.
+// - packaging/icons/pkg-shelf.ico (Windows app, 16-256 px) and pkg-shelf.png
+//   (AppImage, 256 px): the logo as it is.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +18,28 @@ import { chromium } from 'playwright-core';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'web', 'public', 'icons');
+const DESKTOP = path.join(ROOT, 'packaging', 'icons');
+const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+
+// An .ico holding PNG images, one per size (Windows Vista and later).
+function ico(images) {
+  const header = Buffer.alloc(6 + 16 * images.length);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2); // icon
+  header.writeUInt16LE(images.length, 4);
+  let offset = header.length;
+  images.forEach(({ size, png }, index) => {
+    const entry = 6 + 16 * index;
+    header.writeUInt8(size >= 256 ? 0 : size, entry); // 0 means 256
+    header.writeUInt8(size >= 256 ? 0 : size, entry + 1);
+    header.writeUInt16LE(1, entry + 4); // planes
+    header.writeUInt16LE(32, entry + 6); // bits per pixel
+    header.writeUInt32LE(png.length, entry + 8);
+    header.writeUInt32LE(offset, entry + 12);
+    offset += png.length;
+  });
+  return Buffer.concat([header, ...images.map(({ png }) => png)]);
+}
 const logo = fs.readFileSync(path.join(ROOT, 'web', 'public', 'favicon.svg'), 'utf8');
 const dots = /<g fill="#fff">[\s\S]*?<\/g>/.exec(logo)[0];
 const BLUE = /<rect[^>]*fill="(#[0-9a-f]{6})"/i.exec(logo)[1];
@@ -43,16 +68,26 @@ function findChromium() {
 
 const executablePath = findChromium();
 const browser = await chromium.launch(executablePath ? { executablePath } : {});
+const render = async (svgSource, size, transparent) => {
+  const page = await browser.newPage({ viewport: { width: size, height: size }, deviceScaleFactor: 1 });
+  const svg = svgSource.replace('<svg ', `<svg width="${size}" height="${size}" `);
+  await page.setContent(`<html><body style="margin:0;background:transparent">${svg}</body></html>`);
+  const png = await page.screenshot({ omitBackground: transparent, clip: { x: 0, y: 0, width: size, height: size } });
+  await page.close();
+  return png;
+};
 try {
   fs.mkdirSync(OUT, { recursive: true });
   for (const icon of ICONS) {
-    const page = await browser.newPage({ viewport: { width: icon.size, height: icon.size }, deviceScaleFactor: 1 });
-    const svg = icon.svg.replace('<svg ', `<svg width="${icon.size}" height="${icon.size}" `);
-    await page.setContent(`<html><body style="margin:0;background:transparent">${svg}</body></html>`);
-    await page.screenshot({ path: path.join(OUT, icon.file), omitBackground: Boolean(icon.transparent), clip: { x: 0, y: 0, width: icon.size, height: icon.size } });
-    await page.close();
+    fs.writeFileSync(path.join(OUT, icon.file), await render(icon.svg, icon.size, Boolean(icon.transparent)));
     console.log(`web/public/icons/${icon.file} (${icon.size}x${icon.size})`);
   }
+  fs.mkdirSync(DESKTOP, { recursive: true });
+  const images = [];
+  for (const size of ICO_SIZES) images.push({ size, png: await render(logo, size, true) });
+  fs.writeFileSync(path.join(DESKTOP, 'pkg-shelf.ico'), ico(images));
+  fs.writeFileSync(path.join(DESKTOP, 'pkg-shelf.png'), images.at(-1).png);
+  console.log(`packaging/icons/pkg-shelf.ico (${ICO_SIZES.join(', ')} px), pkg-shelf.png (256 px)`);
 } finally {
   await browser.close();
 }

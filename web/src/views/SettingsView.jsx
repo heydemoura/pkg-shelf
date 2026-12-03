@@ -91,6 +91,21 @@ function FolderBrowser({ start, onPick, onClose }) {
         <Button tone="primary" disabled={!listing} onClick={() => onPick(listing.path)}>Use this folder</Button>
       </>}
     >
+      {listing?.roots?.length > 1 && (
+        <div className="flex flex-wrap gap-1.5 mb-3" role="group" aria-label="Drives">
+          {listing.roots.map((root) => (
+            <button
+              key={root}
+              type="button"
+              onClick={() => open(root)}
+              aria-pressed={listing.path.toLowerCase().startsWith(root.toLowerCase())}
+              className={`ps5-focus-item px-3 py-1.5 rounded border font-mono text-xs cursor-pointer ${listing.path.toLowerCase().startsWith(root.toLowerCase()) ? 'bg-[#0095ff]/20 border-[#0095ff]/50 text-white' : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'}`}
+            >
+              {root.replace(/\\$/, '')}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex items-center gap-2 mb-3">
         <IconButton icon="up" label="Parent folder" disabled={!listing?.parent} onClick={() => open(listing.parent)} className="!w-9 !h-9" />
         <div className="flex-1 min-w-0 bg-ps-field border border-white/10 rounded px-3 py-2 font-mono text-xs text-zinc-200 truncate" title={listing?.path}>{listing?.path || '…'}</div>
@@ -117,6 +132,52 @@ function FolderBrowser({ start, onPick, onClose }) {
         </p>
       )}
     </Modal>
+  );
+}
+
+// The desktop apps (Windows, AppImage) run until stopped here, or until their
+// window is closed.
+function StopApp() {
+  const [confirming, setConfirming] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const { toast } = useApp();
+  const stop = async () => {
+    setStopping(true);
+    try {
+      await api.stopApp();
+      setStopped(true);
+      setConfirming(false);
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+    setStopping(false);
+  };
+  return (
+    <section className="space-y-4">
+      <SectionHeading tone="zinc">PKG Shelf app</SectionHeading>
+      <div className="rounded bg-ps-card border border-white/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-white">{stopped ? 'PKG Shelf has stopped' : 'Stop PKG Shelf'}</div>
+          <div className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+            {stopped ? 'Start it again from its icon. You can close this tab.' : 'PKG Shelf runs on this computer until you stop it. Installs that are still running stop too.'}
+          </div>
+        </div>
+        {!stopped && <Button tone="danger" icon="close" onClick={() => setConfirming(true)} className="shrink-0">Stop PKG Shelf</Button>}
+      </div>
+      {confirming && (
+        <Modal
+          title="Stop PKG Shelf"
+          onClose={() => setConfirming(false)}
+          footer={<>
+            <Button tone="ghost" onClick={() => setConfirming(false)}>Keep running</Button>
+            <Button tone="danger" icon="close" onClick={stop} busy={stopping}>Stop</Button>
+          </>}
+        >
+          <p className="text-sm text-zinc-300 leading-relaxed">PKG Shelf stops on this computer, and this page stops working until you start it again from its icon.</p>
+        </Modal>
+      )}
+    </section>
   );
 }
 
@@ -506,6 +567,8 @@ export default function SettingsView() {
       <PasswordSettings />
 
       <InstallApp />
+
+      {meta?.desktop && <StopApp />}
 
       {meta && (
         <section className="space-y-4">
