@@ -7,6 +7,7 @@ import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
 import { Banner, Button, Icon, IconButton, Modal, Switch, inputClass } from '../components/ui.jsx';
 import { useInstall } from '../lib/install.js';
 import { useAuth } from '../lib/auth.jsx';
+import { desktopApp } from '../lib/desktop.js';
 
 const INTERVAL_LABEL = { 0: 'Only when I press Rescan', 5: 'Every 5 minutes', 10: 'Every 10 minutes', 30: 'Every 30 minutes', 60: 'Every hour', 360: 'Every 6 hours', 1440: 'Once a day' };
 const TROPHY_INTERVAL_LABEL = { 0: 'Only when I press Sync', 5: 'Every 5 minutes', 15: 'Every 15 minutes', 30: 'Every 30 minutes', 60: 'Every hour' };
@@ -91,6 +92,21 @@ function FolderBrowser({ start, onPick, onClose }) {
         <Button tone="primary" disabled={!listing} onClick={() => onPick(listing.path)}>Use this folder</Button>
       </>}
     >
+      {listing?.roots?.length > 1 && (
+        <div className="flex flex-wrap gap-1.5 mb-3" role="group" aria-label="Drives">
+          {listing.roots.map((root) => (
+            <button
+              key={root}
+              type="button"
+              onClick={() => open(root)}
+              aria-pressed={listing.path.toLowerCase().startsWith(root.toLowerCase())}
+              className={`ps5-focus-item px-3 py-1.5 rounded border font-mono text-xs cursor-pointer ${listing.path.toLowerCase().startsWith(root.toLowerCase()) ? 'bg-[#0095ff]/20 border-[#0095ff]/50 text-white' : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'}`}
+            >
+              {root.replace(/\\$/, '')}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex items-center gap-2 mb-3">
         <IconButton icon="up" label="Parent folder" disabled={!listing?.parent} onClick={() => open(listing.parent)} className="!w-9 !h-9" />
         <div className="flex-1 min-w-0 bg-ps-field border border-white/10 rounded px-3 py-2 font-mono text-xs text-zinc-200 truncate" title={listing?.path}>{listing?.path || '…'}</div>
@@ -117,6 +133,36 @@ function FolderBrowser({ start, onPick, onClose }) {
         </p>
       )}
     </Modal>
+  );
+}
+
+// In the desktop app's own window: where else PKG Shelf can be opened while
+// the app runs (a phone, another computer), instead of installing the page.
+function DesktopApp() {
+  const [addresses, setAddresses] = useState([]);
+  useEffect(() => {
+    desktopApp.addresses().then(setAddresses).catch(() => {});
+  }, []);
+  return (
+    <section className="space-y-4">
+      <SectionHeading tone="zinc">PKG Shelf app</SectionHeading>
+      <div className="rounded bg-ps-card border border-white/10 divide-y divide-dotted divide-white/10">
+        <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-white">On your phone or another computer</div>
+            <div className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+              While this app runs, PKG Shelf also opens in a browser on your network{addresses.length ? ':' : '.'}
+            </div>
+            {addresses.length > 0 && (
+              <ul className="mt-2 space-y-1">
+                {addresses.map((address) => <li key={address} className="font-mono text-sm text-zinc-200 break-all">{address}</li>)}
+              </ul>
+            )}
+          </div>
+          <Button icon="external" onClick={() => desktopApp.openInBrowser()} className="shrink-0">Open in browser</Button>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -415,7 +461,7 @@ export default function SettingsView() {
         </div>
 
         <form className="flex flex-col sm:flex-row gap-2.5" onSubmit={(event) => { event.preventDefault(); void addFolder(); }}>
-          <input className={`${inputClass} flex-1`} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="/mnt/games/pkg" spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-label="Folder path" />
+          <input className={`${inputClass} flex-1`} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={meta?.platform === 'win32' ? 'D:\\Games\\PS5' : '/mnt/games/pkg'} spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-label="Folder path" />
           <div className="flex gap-2.5">
             <Button icon="folder" onClick={() => setBrowsing(true)} className="flex-1 sm:flex-none">Browse</Button>
             <Button tone="primary" icon="plus" type="submit" disabled={!draft.trim()} className="flex-1 sm:flex-none font-bold">Add folder</Button>
@@ -505,7 +551,7 @@ export default function SettingsView() {
 
       <PasswordSettings />
 
-      <InstallApp />
+      {desktopApp ? <DesktopApp /> : <InstallApp />}
 
       {meta && (
         <section className="space-y-4">

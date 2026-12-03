@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PKG Shelf entry point.
+// PKG Shelf entry point. (The desktop app starts the server itself: desktop/main.mjs.)
 import os from 'node:os';
 import { loadConfig } from './config.js';
 import { createApp } from './app.js';
@@ -47,8 +47,11 @@ async function main() {
     await app.close().catch((error) => console.error(error.message));
     process.exit(0);
   };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  // SIGHUP: the terminal (on Windows, the console window) was closed. SIGBREAK: Ctrl+Break on Windows.
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(signal, shutdown);
 }
 
-main();
+main().catch((error) => {
+  console.error(`PKG Shelf could not start: ${error.stack || error.message}`);
+  process.exit(1);
+});

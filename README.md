@@ -49,10 +49,25 @@ Every page and state is in [docs/screenshots](docs/screenshots).
   that only allows browsing and downloads. See [Password](#password).
 - Works on phones.
 
+## Install
+
+| | |
+| --- | --- |
+| **Windows** | `PKG-Shelf-Setup-<version>.exe`: the desktop app, installed for your user |
+| **Linux** | `PKG-Shelf-<version>-x86_64.AppImage`: the desktop app |
+| **Docker** | `ghcr.io/heydemoura/pkg-shelf` (linux/amd64, linux/arm64): the server |
+
+The desktop app (Electron) opens PKG Shelf in a window of its own, with the server inside;
+phones and other computers can still open it in a browser while it runs. Downloads are on
+the Releases page; how to set each one up, where they keep their files and how to update
+them: [docs/install.md](docs/install.md).
+To run PKG Shelf from a checkout instead, see [Quick start](#quick-start).
+
 ## Requirements
 
-- Node.js 22.12 or newer on the machine that holds the packages. No database, no native
-  modules.
+- Node.js 22.12 or newer on the machine that holds the packages, when running from a
+  checkout (the desktop apps and the Docker image bring their own). No
+  database, no native modules.
 - A PS5 running PKG Manager 1.5 or newer. PS4 packages install on a PS5 through PKG Manager
   as well; the PS4 console itself is not supported by PKG Manager.
 - The server and the consoles on the same network. The server opens connections to the
@@ -263,7 +278,11 @@ npm run dev          # server with auto-restart
 npm run dev:web      # Vite dev server for the interface, proxies /api to :8833
 npm run demo         # demo library + simulated consoles, no PS5 needed
 npm run screenshots  # regenerates docs/screenshots from the demo (needs a Chromium)
+npm run desktop      # the desktop app (Electron) from the checkout; needs npm ci --prefix desktop
+node desktop/build.mjs     # the desktop app for this system, into dist/ (--windows, --linux)
 ```
+
+How the desktop apps and the Docker image are built and released: [docs/install.md](docs/install.md#building-them-yourself).
 
 - `tools/mock-console.mjs` simulates the parts of PKG Manager that Direct Install touches:
   the install queue, the live upload session with its RAM window, and the read pattern of

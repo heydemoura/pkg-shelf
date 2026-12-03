@@ -60,6 +60,6 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env) {
     version: PACKAGE.version,
     clearPassword: flags.clearPassword,
     trustProxy: [...flags.trustProxy, ...String(env.PKGSHELF_TRUST_PROXY || '').split(/[\s,]+/)].map((entry) => entry.trim()).filter(Boolean),
-    hltbUrl: env.PKGSHELF_HLTB_URL || HLTB_URL,
+    hltbUrl: env.PKGSHELF_HLTB_URL ?? HLTB_URL, // empty: never look anything up
   };
 }

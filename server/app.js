@@ -52,6 +52,23 @@ async function normalizeLibraryPaths(input) {
   return result;
 }
 
+// Where browsing can start over: the drives on Windows, / elsewhere.
+async function fileSystemRoots() {
+  if (process.platform !== 'win32') return ['/'];
+  const drives = [];
+  for (let code = 65; code <= 90; code++) {
+    const drive = `${String.fromCharCode(code)}:\\`;
+    try {
+      await fs.promises.access(drive);
+      drives.push(drive);
+    } catch {}
+  }
+  return drives;
+}
+
+// Windows keeps its own housekeeping folders at the top of every drive.
+const HIDDEN_ON_WINDOWS = /^(\$|System Volume Information$)/i;
+
 async function browseFolder(requested) {
   const folder = path.resolve(requested || os.homedir());
   let handle;
@@ -63,10 +80,15 @@ async function browseFolder(requested) {
   const folders = [];
   let packages = 0;
   for await (const entry of handle) {
-    if (entry.name.startsWith('.')) continue;
+    if (entry.name.startsWith('.') || (process.platform === 'win32' && HIDDEN_ON_WINDOWS.test(entry.name))) continue;
     let directory = entry.isDirectory();
     if (entry.isSymbolicLink()) {
       try { directory = (await fs.promises.stat(path.join(folder, entry.name))).isDirectory(); } catch { continue; }
+      // Links to folders that can't be read are dead ends: Windows' old
+      // compatibility links ("Application Data", "Documents and Settings").
+      if (directory) {
+        try { await (await fs.promises.opendir(path.join(folder, entry.name))).close(); } catch { continue; }
+      }
     }
     if (directory) folders.push({ name: entry.name, path: path.join(folder, entry.name) });
     else if (/\.pkg$/i.test(entry.name)) packages++;
@@ -74,7 +96,7 @@ async function browseFolder(requested) {
   }
   folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
   const parent = path.dirname(folder);
-  return { path: folder, parent: parent === folder ? null : parent, folders, packages };
+  return { path: folder, parent: parent === folder ? null : parent, folders, packages, roots: await fileSystemRoots() };
 }
 
 // `overrides.parser` lets tests and tools wrap or replace the package parser.
@@ -128,6 +150,7 @@ export async function createApp(config, overrides = {}) {
   router.get('/api/meta', () => ({
     name: 'PKG Shelf',
     version: config.version,
+    platform: process.platform, // for example paths in the interface
     parser: UPSTREAM,
     scanIntervals: SCAN_INTERVALS,
     trophySyncIntervals: TROPHY_SYNC_INTERVALS,
