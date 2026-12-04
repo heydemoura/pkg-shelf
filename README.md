@@ -80,7 +80,7 @@ To run PKG Shelf from a checkout instead, see [Quick start](#quick-start).
 ## Quick start
 
 ```sh
-git clone <this repository> pkg-shelf && cd pkg-shelf
+git clone https://github.com/heydemoura/pkg-shelf.git && cd pkg-shelf
 npm install
 npm run build        # builds the web interface into web/dist
 npm start -- --library /path/to/your/pkgs
@@ -188,12 +188,12 @@ http:
   middlewares:
     lan-only:
       ipAllowList:
-        sourceRange: [192.168.0.0/24]
+        sourceRange: [192.168.1.0/24]
   services:
     pkgshelf:
       loadBalancer:
         servers:
-          - url: http://192.168.0.109:8833
+          - url: http://192.168.1.20:8833
 ```
 
 PKG Shelf needs little else behind a proxy. It compares a request's `Origin` with the

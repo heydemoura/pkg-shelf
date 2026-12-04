@@ -122,8 +122,6 @@ volumes:
   visitor: add `--trust-proxy <proxy address>` after the image name.
 - Tags: `latest`, `<major>.<minor>`, `<version>`. Release candidates
   (`<version>-rc.N`) only get their own tag.
-- If the image is private (it is while the repository is), sign in once with
-  `docker login ghcr.io` and a GitHub token that can read packages.
 
 ## Options
 
