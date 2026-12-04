@@ -171,8 +171,8 @@ Until then the UI says PS4 trophy data can't be read yet.
 ## What the test console showed
 
 PS5 Pro, firmware 12.20, 49 installed titles, of which 29 have a trophy set;
-22 PS5 sets with lists. User GodGamer has progress files for 19 sets, first
-played between 2026-11-22 and 2026-11-29. User Aline has none.
+22 PS5 sets with lists. One user has progress files for 19 sets, first
+played between 2026-11-22 and 2026-11-29; the other user has none.
 
 All 19 files have no trophy earned: every flag and unlock time is zero. They
 also have PSN account ID `0` at `0x200`, so this user is likely a local
