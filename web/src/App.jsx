@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AppProvider, useApp } from './lib/store.jsx';
 import { RouterProvider, useRouter } from './lib/router.jsx';
-import { BottomNav, Footer, Header } from './components/layout.jsx';
+import { Footer, Header } from './components/layout.jsx';
 import { Toasts } from './components/ui.jsx';
 import LibraryView from './views/LibraryView.jsx';
 import TitleView from './views/TitleView.jsx';
@@ -61,8 +61,6 @@ function Shell() {
         <Screen />
       </main>
       <Footer />
-      <div className="md:hidden h-[calc(4.25rem+env(safe-area-inset-bottom))]" aria-hidden="true" />
-      <BottomNav />
       <Toasts toasts={toasts} />
     </div>
   );
