@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import { HttpError } from '../http.js';
-import { checkDetails } from '../consoles/registry.js';
+import { checkDetails, isSwitch } from '../consoles/registry.js';
 
 const PAYLOAD = fs.readFileSync(new URL('./uninstall.elf', import.meta.url));
 const MARKER = Buffer.from('PKGSHELF-UNINSTALL-TITLE:');
@@ -126,6 +126,7 @@ export class Uninstaller extends EventEmitter {
   start(consoleId, titleId) {
     const entry = this.#consoles.get(consoleId);
     const title = String(titleId || '').toUpperCase();
+    if (isSwitch(entry)) throw new HttpError(409, 'Games can only be deleted on the Switch itself');
     if (!TITLE_ID.test(title)) throw new HttpError(400, 'Not a title ID');
     if (!entry.status?.online) throw new HttpError(409, `${entry.name} is offline`);
     if (entry.status.supported === false) throw new HttpError(409, `${entry.name} needs a newer PKG Manager`);

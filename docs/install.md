@@ -20,7 +20,8 @@ address. The Docker image is the server alone: open it in a browser.
 
 ## Your library folders
 
-PKG Shelf reads `.pkg` files from the folders you give it, and everything below
+PKG Shelf reads `.pkg` (PS4, PS5) and `.nsp`, `.nsz`, `.xci`, `.xcz` (Nintendo
+Switch) files from the folders you give it, and everything below
 them. It only reads them; it never moves, renames or changes a file.
 
 - **Settings > Library folders > Browse** picks a folder; on Windows the drives
@@ -113,6 +114,9 @@ volumes:
   and add `/games` once, with `PKGSHELF_LIBRARY` on the first start or in
   **Settings > Library folders**. Later changes are made in Settings; the
   folder browser shows the container's folders.
+- Nintendo Switch games: also mount your `prod.keys`, for example
+  `-v /path/to/prod.keys:/data/prod.keys:ro`, readable by the container's user. See
+  [switch.md](switch.md).
 - `/data` holds settings, catalogue, icons and install history. Keep it on a
   volume.
 - PKG Shelf runs as user 1000 in the container. If your package folders are
@@ -126,7 +130,7 @@ volumes:
 ## Options
 
 Every way of running PKG Shelf takes the same options (`--help` lists them):
-`--port`, `--host`, `--data`, `--library`, `--trust-proxy` and
+`--port`, `--host`, `--data`, `--library`, `--switch-keys`, `--trust-proxy` and
 `--clear-password`. The desktop app passes them on from its command line (a
 shortcut's target, or after the AppImage's name). The
 [README](../README.md#options) has the full table. If another PKG Shelf already

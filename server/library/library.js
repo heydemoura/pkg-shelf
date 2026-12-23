@@ -1,14 +1,20 @@
-// The package catalogue: walks the configured folders for .pkg files, reads their
-// metadata with PKG Manager's parser and keeps a cache keyed by path + size + mtime
-// so unchanged files are never read twice.
+// The package catalogue: walks the configured folders for PlayStation (.pkg) and
+// Switch (.nsp, .nsz, .xci, .xcz) packages, reads their metadata (PKG Manager's
+// parser, switch/parser.js) and keeps a cache keyed by path + size + mtime so
+// unchanged files are never read twice.
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { JsonStore } from '../store.js';
+import { SWITCH_FILE, parseSwitchPackage } from '../switch/parser.js';
 
 const CACHE_VERSION = 2;
 const MAX_DEPTH = 16;
+export const PACKAGE_FILE = /\.(pkg|nsp|nsz|xci|xcz)$/i;
+const MOD_FILE = /^exefs\.nsp$/i; // a game mod's code, not a package
+// Raised when switch/parser.js reads more or differently: Switch files are then read again.
+const SWITCH_PARSER = 1;
 const SKIPPED_DIRECTORIES = new Set(['node_modules', '$RECYCLE.BIN', 'System Volume Information', '@eaDir', '#recycle', 'lost+found']);
 
 export function packageId(filePath) {
@@ -49,6 +55,7 @@ export class Library extends EventEmitter {
   #parser;
   #parserInfo;
   #settings;
+  #switchKeys;
   #cache;
   #iconDir;
   #packages = new Map();
@@ -62,8 +69,10 @@ export class Library extends EventEmitter {
   revision = 1;
   scan = { scanning: false, phase: 'idle', done: 0, total: 0, current: '', startedAt: 0, finishedAt: 0, lastError: '' };
 
-  constructor({ dataDir, parser, parserInfo, settings }) {
+  // switchKeys: a KeyStore (switch/keys.js), or null to go by Switch file names.
+  constructor({ dataDir, parser, parserInfo, settings, switchKeys = null }) {
     super();
+    this.#switchKeys = switchKeys;
     this.#parser = parser;
     this.#parserInfo = parserInfo;
     this.#settings = settings;
@@ -114,7 +123,10 @@ export class Library extends EventEmitter {
   get(id) { return this.#packages.get(id) || null; }
   all() { return [...this.#packages.values()]; }
   iconFile(hash) {
-    return /^[a-f0-9]{16,64}$/.test(hash) ? path.join(this.#iconDir, `${hash}.png`) : null;
+    if (!/^[a-f0-9]{16,64}$/.test(hash)) return null;
+    // Switch packages carry JPEG icons, PlayStation ones PNG.
+    const jpeg = path.join(this.#iconDir, `${hash}.jpg`);
+    return fs.existsSync(jpeg) ? jpeg : path.join(this.#iconDir, `${hash}.png`);
   }
 
   snapshot() {
@@ -190,13 +202,17 @@ export class Library extends EventEmitter {
       await this.#walk(root, root, 0, new Set(), found);
     }
 
+    const switchKeys = this.#switchKeys?.load() || null;
+    const keyMark = switchKeys?.fingerprint || '';
+    // Read again after a parser update, and, if keys were missing, once they change.
+    const current = (file, cached) => !SWITCH_FILE.test(file) || (cached.parser === SWITCH_PARSER && (!cached.wantsKeys || cached.keys === keyMark));
     const entries = this.#cache.data.entries;
     const packages = new Map();
     const problems = [];
     const pending = [];
     for (const [file, info] of found) {
       const cached = entries[file];
-      if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs && (cached.record?.root ?? info.root) === info.root) {
+      if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs && (cached.record?.root ?? info.root) === info.root && current(file, cached)) {
         if (cached.record) packages.set(cached.record.id, cached.record);
         else problems.push({ path: file, error: cached.error || 'Unreadable package' });
       } else {
@@ -222,7 +238,13 @@ export class Library extends EventEmitter {
       this.#progress({ current: path.basename(file) });
       const entry = { size: info.size, mtimeMs: info.mtimeMs };
       try {
-        entry.record = await this.#inspect(file, info);
+        if (SWITCH_FILE.test(file)) {
+          Object.assign(entry, { parser: SWITCH_PARSER, keys: keyMark });
+          entry.record = await this.#inspectSwitch(file, info, switchKeys);
+          entry.wantsKeys = Boolean(entry.record.limited);
+        } else {
+          entry.record = await this.#inspect(file, info);
+        }
         packages.set(entry.record.id, entry.record);
       } catch (error) {
         entry.error = error.code === 'EPARSE' ? 'Not a readable PS4/PS5 package' : error.message;
@@ -274,7 +296,7 @@ export class Library extends EventEmitter {
       }
       if (isDirectory) {
         if (!SKIPPED_DIRECTORIES.has(name)) await this.#walk(root, full, depth + 1, visited, found);
-      } else if (isFile && /\.pkg$/i.test(name) && !found.has(full)) {
+      } else if (isFile && PACKAGE_FILE.test(name) && !MOD_FILE.test(name) && !found.has(full)) {
         try {
           const stat = await fs.promises.stat(full);
           found.set(full, { root, size: stat.size, mtimeMs: Math.floor(stat.mtimeMs) });
@@ -284,21 +306,49 @@ export class Library extends EventEmitter {
     }
   }
 
+  async #saveIcon(picture) {
+    const hash = crypto.createHash('sha256').update(picture).digest('hex').slice(0, 32);
+    const target = path.join(this.#iconDir, `${hash}.${picture[0] === 0xff ? 'jpg' : 'png'}`);
+    if (!fs.existsSync(target)) {
+      const temporary = `${target}.${process.pid}.tmp`;
+      await fs.promises.writeFile(temporary, picture);
+      await fs.promises.rename(temporary, target);
+    }
+    return hash;
+  }
+
+  async #inspectSwitch(file, info, keys) {
+    const { icon: picture, format, total_pkg_size, ...meta } = await parseSwitchPackage(file, keys);
+    const icon = picture ? await this.#saveIcon(picture) : null;
+    return {
+      id: packageId(file),
+      path: file,
+      root: info.root,
+      relative: path.relative(info.root, file),
+      filename: path.basename(file),
+      file_size: info.size,
+      total_pkg_size: info.size,
+      mtime: Math.floor(info.mtimeMs / 1000),
+      ...meta,
+      category: '',
+      sdk_version: 0,
+      container: format,
+      platform: 'Switch',
+      has_icon: Boolean(icon),
+      icon,
+      is_multipart: false,
+      part_index: 0,
+      total_parts: 0,
+    };
+  }
+
   async #inspect(file, info) {
     const meta = await this.#parser.parse(file);
     const container = await readContainer(file);
     let icon = null;
     if (meta.has_icon) {
       const png = await this.#parser.readIcon(file, meta).catch(() => null);
-      if (png) {
-        icon = crypto.createHash('sha256').update(png).digest('hex').slice(0, 32);
-        const target = path.join(this.#iconDir, `${icon}.png`);
-        if (!fs.existsSync(target)) {
-          const temporary = `${target}.${process.pid}.tmp`;
-          await fs.promises.writeFile(temporary, png);
-          await fs.promises.rename(temporary, target);
-        }
-      }
+      if (png) icon = await this.#saveIcon(png);
     }
     return {
       id: packageId(file),
@@ -339,7 +389,7 @@ export class Library extends EventEmitter {
     let names = [];
     try { names = await fs.promises.readdir(this.#iconDir); } catch {}
     for (const name of names) {
-      if (!name.endsWith('.png') || used.has(name.slice(0, -4))) continue;
+      if (!/\.(png|jpg)$/.test(name) || used.has(name.slice(0, -4))) continue;
       await fs.promises.unlink(path.join(this.#iconDir, name)).catch(() => {});
     }
   }

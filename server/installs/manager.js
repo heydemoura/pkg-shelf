@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { JsonStore } from '../store.js';
 import { HttpError } from '../http.js';
+import { fits, isSwitch, MISFIT } from '../consoles/registry.js';
+import { DbiInstall, DbiSessions } from '../switch/dbi.js';
 import { DirectInstall } from './transfer.js';
 
 const ACTIVE = new Set(['checking', 'waiting', 'preparing', 'installing', 'canceling']);
@@ -19,6 +21,7 @@ export class InstallManager extends EventEmitter {
   #library;
   #consoles;
   #running = new Map(); // consoleId -> { job, install, samples }
+  #dbi = new DbiSessions();
   #emitTimer = null;
   #progressTimer = null;
   #stopped = false;
@@ -61,6 +64,7 @@ export class InstallManager extends EventEmitter {
       new Promise((resolve) => { timer = setTimeout(resolve, 4000); }),
     ]);
     clearTimeout(timer);
+    this.#dbi.closeAll();
     this.#stopped = true;
     this.#store.flushSync();
   }
@@ -110,6 +114,11 @@ export class InstallManager extends EventEmitter {
     return this.#jobs.filter((job) => job.consoleId === consoleId && PENDING.has(job.state)).length;
   }
 
+  // Whether a Switch is taking files from us right now (see DbiSessions).
+  connected(consoleId) {
+    return this.#dbi.connected(consoleId);
+  }
+
   // Structural change (jobs added, removed or moved to another state): persist
   // and publish the whole list.
   #changed() {
@@ -151,6 +160,7 @@ export class InstallManager extends EventEmitter {
     for (const id of new Set(packageIds)) {
       const pkg = this.#library.get(String(id));
       if (!pkg) skipped.push({ id, reason: 'Package is no longer in the library' });
+      else if (!fits(console_, pkg)) skipped.push({ id, reason: MISFIT[console_.type] });
       else if (pkg.is_multipart) skipped.push({ id, reason: 'Multi-part packages cannot be installed directly' });
       else if (this.#jobs.some((job) => job.consoleId === consoleId && job.package_id === pkg.id && PENDING.has(job.state))) skipped.push({ id, reason: 'Already queued for this console' });
       else selected.push(pkg);
@@ -323,12 +333,11 @@ export class InstallManager extends EventEmitter {
     const { job } = entry;
     const iconFile = pkg.icon ? this.#library.iconFile(pkg.icon) : null;
     const icon = iconFile ? await fs.promises.readFile(iconFile).catch(() => null) : null;
-    const install = new DirectInstall({
-      client: this.#consoles.client(job.consoleId),
-      pkg,
-      icon,
-      onUpdate: (state) => this.#progress(entry, state),
-    });
+    const console_ = this.#consoles.get(job.consoleId);
+    const onUpdate = (state) => this.#progress(entry, state);
+    const install = isSwitch(console_)
+      ? new DbiInstall({ sessions: this.#dbi, console_, pkg, onUpdate })
+      : new DirectInstall({ client: this.#consoles.client(job.consoleId), pkg, icon, onUpdate });
     entry.install = install;
     job.owner = install.owner;
     if (entry.cancelRequested) install.cancel();
@@ -338,6 +347,7 @@ export class InstallManager extends EventEmitter {
     // Installed versions changed (or a failure may have left partial state):
     // ask the console again for this title.
     if (this.#consoles.has(job.consoleId)) {
+      if (isSwitch(console_) && result.outcome === 'completed') this.#consoles.markInstalled(job.consoleId, pkg);
       this.#consoles.refreshEligibility(job.consoleId, { titleId: job.title_id });
       void this.#consoles.refresh(job.consoleId);
     }

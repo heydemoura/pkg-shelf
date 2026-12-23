@@ -1,16 +1,18 @@
 # PKG Shelf
 
-A self-hosted library for PS4 and PS5 games in FPKG format. Point it at the folders that
-hold your `.pkg` files, register your consoles by IP address, and install any game, update
-or DLC to a console from the browser.
+A self-hosted library for PS4 and PS5 games in FPKG format and Nintendo Switch games (NSP,
+NSZ, XCI, XCZ). Point it at the folders that hold your packages, register your consoles by
+IP address, and install any game, update or DLC to a console from the browser.
 
-PKG Shelf is built on [PKG Manager](https://github.com/itsPLK/ps5-pkg-manager) by itsPLK:
+For PS4 and PS5, PKG Shelf is built on [PKG Manager](https://github.com/itsPLK/ps5-pkg-manager) by itsPLK:
 
 - **Metadata** is read with PKG Manager's own parser (`pkg_parser.c`, compiled to
   WebAssembly), so titles, versions, package types and icons match what PKG Manager shows.
 - **Installs** use PKG Manager's *Direct Install* method. The package is streamed from the
   server to the console over the network; nothing is copied to USB and the console needs no
   extra storage for a staging copy.
+- **Nintendo Switch** support is PKG Shelf's own: it reads the metadata inside the packages
+  and installs through DBI's FTP server. See [docs/switch.md](docs/switch.md).
 - **The interface** follows PKG Manager's design, with a dot-matrix layer on top.
 
 | | |
@@ -22,7 +24,7 @@ Every page and state is in [docs/screenshots](docs/screenshots).
 
 ## Features
 
-- Library grid with square cover art, search, PS4/PS5 filter and sorting.
+- Library grid with square cover art, search, PS5/PS4/Switch filter and sorting.
 - Titles group their base package, updates and DLC. Open one to see its metadata and every
   package available for it.
 - Any number of consoles, registered by IP address. Each shows whether PKG Manager answers,
@@ -35,9 +37,12 @@ Every page and state is in [docs/screenshots](docs/screenshots).
 - Installs run on the server. Close the browser and they carry on.
 - Download any package file (base, update, DLC) through the browser from its title page,
   under its own name. Downloads can be paused and resumed (HTTP byte ranges).
-- Uninstall a game from a console (with its update and DLC) from its title page. See
+- Uninstall a game from a PS5 (with its update and DLC) from its title page. See
   [docs/uninstall.md](docs/uninstall.md).
-- Trophy collection: every console user's PS5 trophy lists and progress, read from the
+- Nintendo Switch games sit on the same shelf, with title, publisher, icon, version and
+  required system read from the package, and install to a Switch running DBI. See
+  [docs/switch.md](docs/switch.md).
+- Trophy collection (PS5): every console user's PS5 trophy lists and progress, read from the
   console's own trophy files over FTP and kept on the server. Syncs on its own every 15
   minutes by default, when a console comes online and when you open a trophy page. See
   [docs/trophies.md](docs/trophies.md).
@@ -70,8 +75,10 @@ To run PKG Shelf from a checkout instead, see [Quick start](#quick-start).
   database, no native modules.
 - A PS5 running PKG Manager 1.5 or newer. PS4 packages install on a PS5 through PKG Manager
   as well; the PS4 console itself is not supported by PKG Manager.
+- For Nintendo Switch games: a Switch with [DBI](https://github.com/rashevskyv/dbi) and, to
+  read titles and icons, your own `prod.keys`. See [docs/switch.md](docs/switch.md).
 - The server and the consoles on the same network. The server opens connections to the
-  console (ports 8844 and 18842); the console never connects back.
+  console (ports 8844 and 18842 on a PS5, 6000 on a Switch); it never needs one back.
 - For trophies only: [ftpsrv](https://github.com/ps5-payload-dev/ftpsrv) running on the
   console (port 2121 by default; set per console). It is only read from.
 - For uninstalling only: the console's ELF loader ([elfldr](https://github.com/ps5-payload-dev/elfldr),
@@ -89,7 +96,8 @@ npm start -- --library /path/to/your/pkgs
 Open `http://<server>:8833`. Then:
 
 1. **Settings**: add more library folders if you need to. Sub-folders are scanned.
-2. **Consoles**: start PKG Manager on the PS5, choose *Add console* and enter its IP address.
+2. **Consoles**: start PKG Manager on the PS5, or *Run FTP server* in DBI on the Switch, choose
+   *Add console* and enter its IP address.
 3. **Library**: open a title and press *Install*.
 
 ### Options
@@ -100,6 +108,7 @@ Open `http://<server>:8833`. Then:
 | `--port` | `PKGSHELF_PORT` | `8833` | Port to listen on |
 | `--data` | `PKGSHELF_DATA` | `./data` | Settings, catalogue cache, icons, install history |
 | `--library` | `PKGSHELF_LIBRARY` | | Library folder added on first start (repeatable) |
+| `--switch-keys` | `PKGSHELF_SWITCH_KEYS` | `<data>/prod.keys`, then `~/.switch/prod.keys` | Your console's key file, for reading Switch packages |
 | `--clear-password` | | | Remove the password (if you forgot it) and exit |
 | `--trust-proxy` | `PKGSHELF_TRUST_PROXY` | | Address of a reverse proxy in front of PKG Shelf (repeatable; commas in the variable). Wrong passwords are then counted per visitor |
 | | `PKGSHELF_HLTB_URL` | `https://howlongtobeat.com` | Where game lengths are looked up |
@@ -208,6 +217,9 @@ proxy adds).
 
 ## How installs work
 
+This is about PS4 and PS5 packages; for a Switch, see
+[docs/switch.md](docs/switch.md#how-installs-work).
+
 PKG Shelf does what PKG Manager's own web page does when you drop a file on *Direct
 Install*, except that the file comes from the server's disk:
 
@@ -264,6 +276,8 @@ npm test
 - Multi-part packages (`.pkg.partN` files made with PKG Manager's `pkg_split.py` for disc
   swapping) are not listed. Install those from USB or disc with PKG Manager.
 - One install at a time per console. That is how the console's installer works.
+- A Switch reports neither its free space nor its installed games to PKG Shelf, and has no
+  trophies. See [docs/switch.md](docs/switch.md#limits).
 - PS4 trophies can't be read: the console keeps them in an encrypted image. PS4 games are
   matched to their trophy sets, but their lists and progress need code on the console.
 - HowLongToBeat has no public API. PKG Shelf uses the one its website uses, which can change
@@ -288,6 +302,8 @@ How the desktop apps and the Docker image are built and released: [docs/install.
   the install queue, the live upload session with its RAM window, and the read pattern of
   the PS5 system installer. It can hash everything it reads, which is how the end-to-end
   tests prove that packages arrive intact.
+- `tools/mock-dbi.mjs` simulates DBI's FTP install server, and `tools/lib/switch-package.mjs`
+  writes fictional Switch packages encrypted with made-up keys.
 - `tools/make-fixtures.mjs` writes fictional packages that the real parser accepts. They
   are sparse by default, so a "41 GB" game takes a few hundred KiB on disk.
 - `test/upstream-compat.test.mjs` goes one step further: it compiles the console-side

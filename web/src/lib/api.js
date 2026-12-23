@@ -49,6 +49,7 @@ export const api = {
   refreshConsole: (id) => request('POST', `/api/consoles/${id}/refresh`, {}),
   probeConsole: (fields) => request('POST', '/api/consoles/probe', fields),
   eligibility: (id) => request('GET', `/api/consoles/${id}/eligibility`),
+  forgetInstalled: (id, titleId) => request('POST', `/api/consoles/${id}/forget`, { titleId }),
   refreshEligibility: (id) => request('POST', `/api/consoles/${id}/eligibility/refresh`, {}),
   installs: () => request('GET', '/api/installs'),
   trophies: () => request('GET', '/api/trophies'),

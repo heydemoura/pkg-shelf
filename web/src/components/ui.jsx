@@ -144,11 +144,13 @@ export function Chip({ tone = 'zinc', mono = false, children, className = '', ti
   );
 }
 
+const PLATFORM_TONE = { PS5: 'bg-white text-black border-white', PS4: 'bg-zinc-900 text-zinc-200 border-zinc-600', Switch: 'bg-[#e60012] text-white border-[#ff5a66]' };
+
 export function PlatformBadge({ platform, className = '' }) {
   if (!platform) return null;
   return (
-    <span className={`px-2 py-0.5 rounded text-[10px] font-bold border leading-4 ${platform === 'PS5' ? 'bg-white text-black border-white' : 'bg-zinc-900 text-zinc-200 border-zinc-600'} ${className}`}>
-      {platform}
+    <span className={`px-2 py-0.5 rounded text-[10px] font-bold border leading-4 ${PLATFORM_TONE[platform] || PLATFORM_TONE.PS4} ${className}`}>
+      {platform === 'Switch' ? 'SWITCH' : platform}
     </span>
   );
 }
@@ -195,7 +197,7 @@ export function Modal({ title, onClose, children, footer, wide = false }) {
     };
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-[2px] animate-fade-in p-0 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="fixed inset-0 !m-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-[2px] animate-fade-in p-0 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div
         ref={panel}
         role="dialog"

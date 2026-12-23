@@ -22,7 +22,7 @@ RUN node -e "const fs = require('fs'); const p = JSON.parse(fs.readFileSync('pac
 # PKG Shelf has no run-time dependencies: Node.js and its own files.
 FROM node:26-alpine
 LABEL org.opencontainers.image.title="PKG Shelf" \
-      org.opencontainers.image.description="PS4/PS5 package library with direct install to consoles running PKG Manager" \
+      org.opencontainers.image.description="PS4, PS5 and Nintendo Switch package library with direct install to consoles running PKG Manager or DBI" \
       org.opencontainers.image.source="https://github.com/heydemoura/pkg-shelf" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
 ENV NODE_ENV=production \

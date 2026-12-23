@@ -13,9 +13,10 @@ const STATE_CHIP = {
   checking: 'Checking package',
   waiting: 'Waiting for console',
   preparing: 'Preparing installation',
-  installing: 'Installing to PS5',
+  installing: 'Installing',
   canceling: 'Canceling installation',
 };
+const stateText = (job) => (job.state === 'installing' ? `Installing to ${job.platform === 'Switch' ? 'Switch' : 'PS5'}` : STATE_CHIP[job.state] || job.state);
 const FINISHED_LABEL = { completed: 'Installed', failed: 'Failed', canceled: 'Canceled' };
 
 const titleOf = (job) => job.title_name || job.filename || 'Package';
@@ -53,7 +54,7 @@ function ActiveInstall({ job, now, solo, queuedBehind, onCancel }) {
   const chip = (
     <div className={`px-3.5 py-1 rounded text-xs uppercase font-bold tracking-wider border flex items-center gap-2 ${job.state === 'canceling' ? 'bg-amber-500/20 text-amber-300 border-amber-500/30' : 'bg-blue-500/20 text-blue-300 border-blue-500/30'}`}>
       <Led tone={job.state === 'canceling' ? 'busy' : 'accent'} pulse />
-      {STATE_CHIP[job.state] || job.state}
+      {stateText(job)}
     </div>
   );
 
@@ -93,7 +94,7 @@ function ActiveInstall({ job, now, solo, queuedBehind, onCancel }) {
             </div>
             <DotMeter value={installing ? percent : null} rows={solo ? 3 : 2} pitch={solo ? 10 : 8} active label={`${titleOf(job)} installation progress`} />
             <div className="flex justify-between items-center text-xs font-mono text-zinc-400 mt-2.5">
-              <span>{installing ? `${formatBytes(job.downloaded_bytes || job.sent_bytes)} / ${formatBytes(job.total_bytes)}` : STATE_CHIP[job.state]}</span>
+              <span>{installing ? `${formatBytes(job.downloaded_bytes || job.sent_bytes)} / ${formatBytes(job.total_bytes)}` : stateText(job)}</span>
               <span>{job.attempt > 1 ? `attempt ${job.attempt}` : ''}</span>
             </div>
             <div className="grid grid-cols-3 gap-3 text-left mt-4 pt-4 border-t border-dotted border-white/10 sm:hidden">
@@ -191,7 +192,7 @@ export default function InstallsView() {
           </div>
 
           {showSide && (
-            <div className="w-full xl:flex-1 rounded bg-ps-card border border-white/10 p-4 sm:p-5">
+            <div className="w-full xl:w-auto xl:flex-1 xl:min-w-0 rounded bg-ps-card border border-white/10 p-4 sm:p-5">
               <SectionHeading count={queued.length} tone="blue">Up next</SectionHeading>
               <div className="space-y-3 mt-4">
                 {queued.map((job) => (

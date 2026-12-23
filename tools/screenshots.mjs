@@ -158,7 +158,7 @@ async function main() {
   await shot('07-library-scanning');
   await until('scan to finish', async () => { const library = await api('GET', '/api/library'); return !library.scan.scanning && library.packages.length >= 27; });
   await go('/');
-  await see('Register a console');
+  await see('Register a PS5');
   await shot('08-library-no-console');
 
   // ---- consoles ------------------------------------------------------------
@@ -173,7 +173,7 @@ async function main() {
   await shot('10-console-add-invalid');
   await dialog().getByPlaceholder('PS5 · Living Room').fill(demo.presets.pro.name);
   await dialog().getByPlaceholder('192.168.0.50').fill(pro.host);
-  if (pro.port !== 8844) await dialog().locator('input[inputmode="numeric"]').fill(String(pro.port));
+  if (pro.port !== 8844) await dialog().getByRole('textbox', { name: 'Port', exact: true }).fill(String(pro.port));
   await dialog().getByRole('button', { name: 'Test connection' }).click();
   await see('answered');
   await shot('11-console-add-test-ok');
@@ -186,7 +186,7 @@ async function main() {
     await dialog().waitFor();
     await dialog().getByPlaceholder('PS5 · Living Room').fill(name);
     await dialog().getByPlaceholder('192.168.0.50').fill(host);
-    if (port !== 8844) await dialog().locator('input[inputmode="numeric"]').fill(String(port));
+    if (port !== 8844) await dialog().getByRole('textbox', { name: 'Port', exact: true }).fill(String(port));
     if (test) await dialog().getByRole('button', { name: 'Test connection' }).click();
   };
   await addConsole(demo.presets.slim.name, slim.host, slim.port);
@@ -239,7 +239,7 @@ async function main() {
   await page.getByLabel('Search titles').fill('');
   await page.getByRole('button', { name: 'PS4', exact: true }).click();
   await shot('21-library-ps4');
-  await page.getByRole('button', { name: 'all', exact: true }).click();
+  await page.getByRole('button', { name: 'All', exact: true }).click();
   await page.getByLabel('Filter by install state').selectOption('new');
   await shot('22-library-new-content');
   await page.getByLabel('Filter by install state').selectOption('all');
@@ -268,7 +268,7 @@ async function main() {
   await see('everything installed');
   await shot('29-title-everything-installed');
   await go('/title/PPSA10007');
-  await see('No Base PKG in Library');
+  await see('No Base Package in Library');
   await shot('30-title-no-base');
   await go('/title/CUSA20001');
   await see('Base Installed');
