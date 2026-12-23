@@ -352,6 +352,8 @@ async function main() {
   await shot('m6-console-add', { target: mobile });
   await go('/settings', mobile);
   await shot('m7-settings', { target: mobile });
+  await mobile.getByRole('button', { name: /^Menu/ }).click();
+  await shot('m8-menu', { target: mobile });
   await phone.close();
 
   // ---- finishing, success, failure, cancel ----------------------------------
