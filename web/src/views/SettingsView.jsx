@@ -12,6 +12,50 @@ import { desktopApp } from '../lib/desktop.js';
 const INTERVAL_LABEL = { 0: 'Only when I press Rescan', 5: 'Every 5 minutes', 10: 'Every 10 minutes', 30: 'Every 30 minutes', 60: 'Every hour', 360: 'Every 6 hours', 1440: 'Once a day' };
 const TROPHY_INTERVAL_LABEL = { 0: 'Only when I press Sync', 5: 'Every 5 minutes', 15: 'Every 15 minutes', 30: 'Every 30 minutes', 60: 'Every hour' };
 
+// The console keys that open the metadata in Switch packages (server/switch/keys.js).
+function SwitchKeySettings() {
+  const { settings, saveSettings, library, toast } = useApp();
+  const [draft, setDraft] = useState(settings.switchKeysPath || '');
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { setDraft(settings.switchKeysPath || ''); }, [settings.switchKeysPath]);
+  const keys = settings.switchKeys || {};
+  const switchFiles = library.packages.filter((pkg) => pkg.platform === 'Switch');
+  const limited = switchFiles.filter((pkg) => pkg.limited).length;
+  const save = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    const saved = await saveSettings({ switchKeysPath: draft.trim() });
+    setSaving(false);
+    if (saved) toast(saved.switchKeys.found ? 'Switch keys found. Reading packages…' : saved.switchKeys.error || 'No Switch keys found', saved.switchKeys.found ? 'success' : 'error');
+  };
+  return (
+    <section className="space-y-4">
+      <SectionHeading tone="blue">Nintendo Switch keys</SectionHeading>
+      <p className="text-sm text-zinc-400 leading-relaxed">
+        Names, versions and cover art are encrypted inside Switch packages. Give PKG Shelf the <span className="font-mono text-zinc-300">prod.keys</span> file dumped from your own console to read them. Without it, Switch games are listed by file name and still install.
+      </p>
+      <div className="rounded p-4 sm:p-5 bg-ps-card border border-white/10 space-y-4">
+        <div className="flex items-start gap-2.5 text-sm min-w-0">
+          <Led tone={keys.found ? 'online' : keys.error ? 'error' : 'offline'} className="mt-1.5" />
+          <div className="min-w-0">
+            <div className="font-semibold text-white">{keys.found ? 'Keys found' : keys.error || 'No keys found'}</div>
+            {keys.path && <div className="font-mono text-xs text-zinc-400 mt-0.5 break-all">{keys.path}</div>}
+            {limited > 0 && (
+              <div className="text-xs text-amber-300 mt-1">
+                {plural(limited, 'package')} of {switchFiles.length} {limited === 1 ? 'is' : 'are'} listed by file name{keys.found ? ': made for a newer system than these keys cover' : ''}.
+              </div>
+            )}
+          </div>
+        </div>
+        <form onSubmit={save} className="flex flex-col sm:flex-row gap-2.5">
+          <input className={`${inputClass} flex-1`} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Automatic: data folder, then ~/.switch/prod.keys" aria-label="Path of prod.keys" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+          <Button type="submit" busy={saving} disabled={draft.trim() === (settings.switchKeysPath || '')}>Save</Button>
+        </form>
+      </div>
+    </section>
+  );
+}
+
 // How long to beat, from HowLongToBeat (server/hltb): on or off, and how far
 // the lookups for the shelf have come.
 function GameLengthSettings() {
@@ -430,7 +474,7 @@ export default function SettingsView() {
       <section className="space-y-4">
         <SectionHeading count={settings.libraryPaths.length} tone="blue">Library folders</SectionHeading>
         <p className="text-sm text-zinc-400 leading-relaxed">
-          PKG Shelf looks for <span className="font-mono text-zinc-300">.pkg</span> files in these folders and everything below them. Files are only read, never changed.
+          PKG Shelf looks for PlayStation (<span className="font-mono text-zinc-300">.pkg</span>) and Nintendo Switch (<span className="font-mono text-zinc-300">.nsp .nsz .xci .xcz</span>) packages in these folders and everything below them. Files are only read, never changed.
         </p>
 
         <div className="space-y-2.5">
@@ -547,6 +591,8 @@ export default function SettingsView() {
         </div>
       </section>
 
+      <SwitchKeySettings />
+
       <GameLengthSettings />
 
       <PasswordSettings />
@@ -559,12 +605,13 @@ export default function SettingsView() {
           <div className="rounded bg-ps-card border border-white/10 p-5 sm:p-6 text-sm text-zinc-300 space-y-3 leading-relaxed">
             <p><span className="font-dot text-lg uppercase text-white mr-2">PKG Shelf</span><span className="font-mono text-xs text-zinc-400">v{meta.version}</span></p>
             <p>
-              A library for PS4 and PS5 FPKG files that installs straight to consoles running{' '}
+              A library for PS4, PS5 and Nintendo Switch packages. It installs straight to a Switch running{' '}
+              <a href="https://github.com/rashevskyv/dbi" target="_blank" rel="noopener noreferrer" className="text-blue-300 hover:text-blue-200 underline underline-offset-2">DBI</a>, and to a PS5 running{' '}
               <a href={meta.parser.repo} target="_blank" rel="noopener noreferrer" className="text-blue-300 hover:text-blue-200 underline underline-offset-2">PKG Manager</a> by itsPLK.
             </p>
             <ul className="space-y-1.5 text-xs text-zinc-400">
-              <li className="flex gap-2"><Led tone="accent" className="mt-1" /><span>Package metadata is read with PKG Manager's own parser (<span className="font-mono">pkg_parser.c</span>, v{meta.parser.version} @ <span className="font-mono">{meta.parser.commit.slice(0, 7)}</span>) compiled to WebAssembly.</span></li>
-              <li className="flex gap-2"><Led tone="accent" className="mt-1" /><span>Installs use PKG Manager's Direct Install: packages are streamed to the console over your network, nothing is copied to USB.</span></li>
+              <li className="flex gap-2"><Led tone="accent" className="mt-1" /><span>PlayStation packages are read with PKG Manager's own parser (<span className="font-mono">pkg_parser.c</span>, v{meta.parser.version} @ <span className="font-mono">{meta.parser.commit.slice(0, 7)}</span>) compiled to WebAssembly.</span></li>
+              <li className="flex gap-2"><Led tone="accent" className="mt-1" /><span>PlayStation installs use PKG Manager's Direct Install, Switch installs DBI's FTP server: packages are streamed to the console over your network, nothing is copied to USB.</span></li>
               <li className="flex gap-2"><Led tone="accent" className="mt-1" /><span>Free software under the GNU GPL v3.</span></li>
             </ul>
           </div>

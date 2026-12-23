@@ -248,6 +248,11 @@ export function AppProvider({ children }) {
       setConsoles((list) => list.map((entry) => (entry.id === id ? updated : entry)));
       return updated;
     }),
+    forgetInstalled: (id, titleId) => guard(async () => {
+      const data = await api.forgetInstalled(id, titleId);
+      if (id === targetKeyRef.current) setEligibility(data);
+      return data;
+    }),
     refreshEligibility: (id) => guard(async () => {
       const data = await api.refreshEligibility(id);
       if (id === targetKeyRef.current) setEligibility(data);

@@ -12,6 +12,8 @@ import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isSwitch } from '../consoles/registry.js';
+import { HttpError } from '../http.js';
 import { JsonStore } from '../store.js';
 import { FtpClient } from './ftp.js';
 import { describeSet, pickLanguage, readProgress, readUcpTable, setIdFromNpbind, ucpTableSize, userName } from './formats.js';
@@ -72,7 +74,7 @@ export class TrophyCollector extends EventEmitter {
 
   snapshot() {
     const consoles = {};
-    for (const entry of this.#consoles.list()) {
+    for (const entry of this.#consoles.list().filter((item) => !isSwitch(item))) {
       const saved = this.#store.data.consoles[entry.id];
       consoles[entry.id] = {
         ...this.status(entry.id),
@@ -104,6 +106,7 @@ export class TrophyCollector extends EventEmitter {
   // sync started less than two minutes ago.
   sync(consoleId, { auto = false } = {}) {
     const console_ = this.#consoles.get(consoleId);
+    if (isSwitch(console_)) throw new HttpError(409, 'The Switch has no trophies');
     if (auto && !(this.#autoMinutes > 0 && console_.status?.online && Date.now() - (this.#startedAt.get(consoleId) || 0) >= VIEW_MIN_AGE_MS)) {
       return this.status(consoleId);
     }
@@ -145,7 +148,7 @@ export class TrophyCollector extends EventEmitter {
   #autoCheck() {
     const now = Date.now();
     const every = this.#autoMinutes * 60_000;
-    for (const entry of this.#consoles.list()) {
+    for (const entry of this.#consoles.list().filter((item) => !isSwitch(item))) {
       const online = Boolean(entry.status?.online);
       const cameOnline = online && this.#wasOnline.get(entry.id) === false;
       this.#wasOnline.set(entry.id, online);

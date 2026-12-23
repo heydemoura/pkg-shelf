@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { JsonStore } from './store.js';
 import { Router, EventHub, HttpError, sendJson, sendFile, sendDownload, serveStatic, assertSameOrigin } from './http.js';
-import { Library } from './library/library.js';
+import { Library, PACKAGE_FILE } from './library/library.js';
+import { KeyStore } from './switch/keys.js';
 import { ConsoleRegistry } from './consoles/registry.js';
 import { InstallManager } from './installs/manager.js';
 import { createPkgParser, UPSTREAM } from './parser/index.js';
@@ -91,7 +92,7 @@ async function browseFolder(requested) {
       }
     }
     if (directory) folders.push({ name: entry.name, path: path.join(folder, entry.name) });
-    else if (/\.pkg$/i.test(entry.name)) packages++;
+    else if (PACKAGE_FILE.test(entry.name)) packages++;
     if (folders.length >= 2000) break;
   }
   folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
@@ -102,14 +103,16 @@ async function browseFolder(requested) {
 // `overrides.parser` lets tests and tools wrap or replace the package parser.
 export async function createApp(config, overrides = {}) {
   fs.mkdirSync(config.dataDir, { recursive: true });
-  const settings = new JsonStore(path.join(config.dataDir, 'settings.json'), { libraryPaths: [], scanIntervalMinutes: 10, trophySyncMinutes: 15, hltbEnabled: true });
+  const settings = new JsonStore(path.join(config.dataDir, 'settings.json'), { libraryPaths: [], scanIntervalMinutes: 10, trophySyncMinutes: 15, hltbEnabled: true, switchKeysPath: '' });
   if (!settings.data.libraryPaths.length && config.initialLibraryPaths?.length) {
     settings.data.libraryPaths = [...new Set(config.initialLibraryPaths)];
     settings.touch();
   }
 
   const parser = overrides.parser || await createPkgParser();
-  const library = new Library({ dataDir: config.dataDir, parser, parserInfo: UPSTREAM, settings });
+  // Settings win over --switch-keys, which wins over the usual places (switch/keys.js).
+  const switchKeys = new KeyStore({ dataDir: config.dataDir, configured: () => settings.data.switchKeysPath || config.switchKeys || '' });
+  const library = new Library({ dataDir: config.dataDir, parser, parserInfo: UPSTREAM, settings, switchKeys });
   const consoles = new ConsoleRegistry({ dataDir: config.dataDir, library });
   const installs = new InstallManager({ dataDir: config.dataDir, library, consoles });
   const trophies = new TrophyCollector({ dataDir: config.dataDir, consoles });
@@ -118,6 +121,8 @@ export async function createApp(config, overrides = {}) {
   const hltb = new HltbService({ dataDir: config.dataDir, library, settings, client: config.hltbUrl ? new HltbClient({ baseUrl: config.hltbUrl, userAgent: `PKG-Shelf/${config.version}` }) : null, ...overrides.hltb });
   // Installs queued while a console uninstalls a game wait for it to finish.
   installs.hold = (consoleId) => uninstaller.running(consoleId);
+  // A Switch that is receiving a game is not disturbed by status checks.
+  consoles.inUse = (consoleId) => installs.connected(consoleId);
   const hub = new EventHub({ allow: (role, event) => role !== 'guest' || GUEST_EVENTS.has(event) });
   const auth = new Auth({ dataDir: config.dataDir, trustProxy: config.trustProxy || [], ...overrides.auth });
   // A new or removed password ends every live stream; other browsers then have to sign in again.
@@ -209,7 +214,7 @@ export async function createApp(config, overrides = {}) {
 
   router.get('/api/icons/:name', async ({ req, res, params }) => {
     const file = library.iconFile(params.name.replace(/\.png$/, ''));
-    if (!file || !await sendFile(req, res, file, { immutable: true, type: 'image/png' })) throw new HttpError(404, 'Icon not found');
+    if (!file || !await sendFile(req, res, file, { immutable: true, type: file.endsWith('.jpg') ? 'image/jpeg' : 'image/png' })) throw new HttpError(404, 'Icon not found');
   });
 
   // ---- settings ------------------------------------------------------------
@@ -218,6 +223,8 @@ export async function createApp(config, overrides = {}) {
     scanIntervalMinutes: settings.data.scanIntervalMinutes,
     trophySyncMinutes: settings.data.trophySyncMinutes,
     hltbEnabled: settings.data.hltbEnabled !== false,
+    switchKeysPath: settings.data.switchKeysPath || '',
+    switchKeys: switchKeys.status(), // whether they were found; never the keys
   });
   router.get('/api/settings', settingsView);
   router.put('/api/settings', async ({ body }) => {
@@ -237,9 +244,14 @@ export async function createApp(config, overrides = {}) {
       if (typeof body.hltbEnabled !== 'boolean') throw new HttpError(400, 'hltbEnabled must be true or false');
       hltb.setEnabled(body.hltbEnabled);
     }
+    if (body.switchKeysPath !== undefined) {
+      const file = typeof body.switchKeysPath === 'string' ? body.switchKeysPath.trim() : null;
+      if (file === null || (file && !path.isAbsolute(file))) throw new HttpError(400, 'Use the absolute path of your prod.keys file');
+      settings.data.switchKeysPath = file;
+    }
     settings.touch();
     // Library settings start a scan; the trophy and game-length settings must not.
-    if (body.libraryPaths !== undefined || body.scanIntervalMinutes !== undefined) library.settingsChanged();
+    if (body.libraryPaths !== undefined || body.scanIntervalMinutes !== undefined || body.switchKeysPath !== undefined) library.settingsChanged();
     return settingsView();
   });
   router.get('/api/fs', ({ query }) => browseFolder(query.get('path')));
@@ -258,6 +270,12 @@ export async function createApp(config, overrides = {}) {
     await consoles.refresh(params.id);
     consoles.refreshEligibility(params.id);
     return consoles.get(params.id);
+  });
+  // DBI can't say what is on a Switch, so PKG Shelf goes by its own installs.
+  // This takes a title off that list, for games deleted on the console.
+  router.post('/api/consoles/:id/forget', ({ params, body }) => {
+    consoles.forgetInstalled(params.id, String(body?.titleId || '').toUpperCase());
+    return consoles.eligibility(params.id);
   });
   router.get('/api/consoles/:id/eligibility', ({ params }) => consoles.eligibility(params.id));
   router.post('/api/consoles/:id/eligibility/refresh', ({ params }) => {

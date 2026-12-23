@@ -66,4 +66,9 @@ export const KIND_LABEL = { base: 'Base', update: 'Update', dlc: 'DLC', unknown:
 
 // PKG Manager 1.5 added the console-side queue that remote installs rely on.
 export const tooOldText = (version) => `PKG Manager${version ? ` v${String(version).replace(/^v/i, '')}` : ''} is too old for PKG Shelf. Update it to 1.5 or newer.`;
+// What a console runs to take installs, and the platforms it takes.
+export const isSwitch = (console_) => console_?.type === 'switch';
+export const PLATFORM_NAME = { PS5: 'PS5', PS4: 'PS4', Switch: 'Nintendo Switch' };
+export const installerName = (console_) => (isSwitch(console_) ? 'DBI' : 'PKG Manager');
+export const fitsConsole = (console_, platform) => isSwitch(console_) === (platform === 'Switch');
 export const isOutdated = (console_) => Boolean(console_?.status?.online && console_.status.supported === false);

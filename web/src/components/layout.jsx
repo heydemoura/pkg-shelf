@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { useAuth } from '../lib/auth.jsx';
 import { Link, useRouter } from '../lib/router.jsx';
-import { formatBytes } from '../lib/format.js';
+import { formatBytes, isSwitch } from '../lib/format.js';
 import { DotGlyph, DotMeter, Led } from './dot.jsx';
 import { Icon } from './ui.jsx';
 
@@ -90,7 +90,7 @@ export function ConsolePicker({ compact = false }) {
                 <DotMeter value={usedPercent} pitch={5} className="mt-1" label="Internal storage used" />
               </>
             ) : (
-              <span className="font-mono text-[10px] text-zinc-500 leading-tight mt-0.5">{target?.status?.state === 'unknown' ? 'checking…' : 'offline'}</span>
+              <span className="font-mono text-[10px] text-zinc-500 leading-tight mt-0.5">{target?.status?.state === 'unknown' ? 'checking…' : target?.status?.online ? 'DBI is ready' : isSwitch(target) ? 'DBI is not open' : 'offline'}</span>
             )
           )}
         </div>
@@ -117,7 +117,7 @@ export function ConsolePicker({ compact = false }) {
                   <span className="flex-1 min-w-0">
                     <span className="block text-sm font-semibold text-white truncate">{entry.name}</span>
                     <span className="block font-mono text-[11px] text-zinc-500 truncate">
-                      {entry.host}{entry.status?.online ? (free ? ` · ${formatBytes(free)} free` : '') : entry.status?.state === 'unknown' ? ' · checking…' : ' · offline'}
+                      {entry.host}{entry.status?.online ? (free ? ` · ${formatBytes(free)} free` : isSwitch(entry) ? ' · DBI is ready' : '') : entry.status?.state === 'unknown' ? ' · checking…' : ' · offline'}
                     </span>
                   </span>
                   {selected && <Icon name="check" className="w-4 h-4 text-[#0095ff]" />}

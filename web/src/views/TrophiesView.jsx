@@ -3,7 +3,7 @@ import React, { useMemo } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link, useRouter, titlePath } from '../lib/router.jsx';
 import { iconUrl, trophyIconUrl } from '../lib/api.js';
-import { plural, timeAgo } from '../lib/format.js';
+import { isSwitch, plural, timeAgo } from '../lib/format.js';
 import { GRADE_COLOR, autoSyncLabel, summarize, useFreshTrophies, useTrophyView } from '../lib/trophies.js';
 import { DotGlyph, DotLoader, Led } from '../components/dot.jsx';
 import { Banner, Chip, EmptyState, Icon } from '../components/ui.jsx';
@@ -82,7 +82,8 @@ function SetDetail({ setId, view, links }) {
 }
 
 export default function TrophiesView({ setId }) {
-  const { ready, consoles, trophies, settings } = useApp();
+  const { ready, consoles: registered, trophies, settings } = useApp();
+  const consoles = registered.filter((entry) => !isSwitch(entry)); // the Switch has no trophies
   const view = useTrophyView();
   const links = useSetTitles(view.entry);
   const console_ = consoles.find((entry) => entry.id === view.consoleId);
@@ -112,7 +113,7 @@ export default function TrophiesView({ setId }) {
     return (
       <div className="max-w-3xl mx-auto pt-4">
         <EmptyState glyph="trophies" title="No consoles yet" action={<Link to="/consoles?add=1" className="ps5-focus-item px-5 py-2.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold">Add console</Link>}>
-          Trophies are read from a console. Add yours first.
+          Trophies are read from a PlayStation. Add yours first.
         </EmptyState>
       </div>
     );

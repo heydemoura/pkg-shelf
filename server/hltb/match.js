@@ -11,6 +11,8 @@
 const ROMAN = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10, xi: 11, xii: 12, xiii: 13, xiv: 14, xv: 15, xvi: 16, xvii: 17, xviii: 18, xix: 19, xx: 20 };
 // Trailing words that name an edition of a game rather than the game.
 const EDITIONS = [
+  // "... Nintendo Switch Edition" and "... for Nintendo Switch", with no mark before it.
+  /\s*(?:[-–—:]\s*|\s+)(?:for\s+)?nintendo switch(?:\s*2)?(?:\s+edition)?\s*$/iu,
   // A last part, after ":" or " - ", that names one: "...: Voidheart Edition", "... - Master Collection Version".
   /\s*(?:[:–—]|\s-)\s*(?:(?![:–—]|\s-\s).)*\b(?:edition|cut|version)\s*$/iu,
   // One word and the edition word: "... Enhanced Edition", "... DIRECTOR'S CUT".
@@ -142,9 +144,9 @@ function score(title, game) {
   return best;
 }
 
-const PLATFORM = { PS5: /playstation 5/i, PS4: /playstation 4/i };
+const PLATFORM = { PS5: /playstation 5/i, PS4: /playstation 4/i, Switch: /nintendo switch(?! 2)/i };
 
-// The search result that is this title, or null. `platform` ('PS4'/'PS5')
+// The search result that is this title, or null. `platform` ('PS4'/'PS5'/'Switch')
 // breaks ties between games of the same name.
 export function pickGame(title, games, { platform = null } = {}) {
   const onConsole = PLATFORM[platform];

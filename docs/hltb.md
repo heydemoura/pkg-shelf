@@ -1,6 +1,6 @@
 # How long to beat
 
-Every title page shows how long the game takes to beat, from
+Every title page (PS4, PS5 and Nintendo Switch) shows how long the game takes to beat, from
 [HowLongToBeat](https://howlongtobeat.com): **Main Story**, **Main + Extras**
 and **Completionist**, each with the number of players whose times make it up,
 in the same dot-matrix digits as the install progress. A link goes to the

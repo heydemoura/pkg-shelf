@@ -5,7 +5,7 @@ import { useApp } from '../lib/store.jsx';
 import { useAuth } from '../lib/auth.jsx';
 import { Link, titlePath } from '../lib/router.jsx';
 import { groupTitles, PENDING_STATES } from '../lib/titles.js';
-import { formatBytes, plural, isOutdated, tooOldText } from '../lib/format.js';
+import { formatBytes, plural, installerName, isOutdated, isSwitch, tooOldText } from '../lib/format.js';
 import { DotLoader, DotMeter, Led } from '../components/dot.jsx';
 import { Banner, Button, Cover, EmptyState, Icon, PlatformBadge } from '../components/ui.jsx';
 
@@ -14,6 +14,7 @@ const SORTS = [
   ['date-asc', 'Date (Oldest)'], ['size-desc', 'Size (Largest)'], ['size-asc', 'Size (Smallest)'],
 ];
 const STATUSES = [['all', 'Everything'], ['missing', 'Not installed'], ['installed', 'Installed'], ['new', 'New content']];
+const PLATFORMS = [['all', 'All'], ['PS5', 'PS5'], ['PS4', 'PS4'], ['Switch', 'Switch']];
 const PAGE = 90;
 
 function usePersisted(key, initial) {
@@ -155,7 +156,7 @@ export default function LibraryView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center bg-ps-field border border-white/10 rounded px-3.5 py-2 w-full sm:w-64 focus-within:border-white/30">
+          <div className="flex items-center bg-ps-field border border-white/10 rounded px-3.5 py-2 w-full sm:w-64 xl:w-48 2xl:w-64 focus-within:border-white/30">
             <Icon name="search" className="w-4 h-4 text-zinc-500 mr-2.5" />
             <input
               type="search"
@@ -171,7 +172,7 @@ export default function LibraryView() {
           </div>
 
           <div className="flex items-center bg-ps-field border border-white/10 rounded p-0.5" role="group" aria-label="Platform">
-            {['all', 'PS5', 'PS4'].map((value) => (
+            {PLATFORMS.map(([value, label]) => (
               <button
                 key={value}
                 type="button"
@@ -180,7 +181,7 @@ export default function LibraryView() {
                 disabled={value !== 'all' && !platforms.has(value) && platform !== value}
                 className={`px-3 py-1.5 rounded text-xs font-bold uppercase cursor-pointer disabled:opacity-30 disabled:cursor-default ${platform === value ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'}`}
               >
-                {value}
+                {label}
               </button>
             ))}
           </div>
@@ -215,7 +216,7 @@ export default function LibraryView() {
 
       {!guest && !consoles.length && library.packages.length > 0 && (
         <Banner tone="blue" icon="info" action={<Link to="/consoles?add=1" className="ps5-focus-item shrink-0 px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold text-center">Add console</Link>}>
-          Register a console running PKG Manager to install packages and see what is already on it.
+          Register a PS5 running PKG Manager or a Switch running DBI to install packages from here.
         </Banner>
       )}
       {isOutdated(target) && library.packages.length > 0 && (
@@ -223,13 +224,15 @@ export default function LibraryView() {
       )}
       {target && target.status?.state === 'offline' && library.packages.length > 0 && (
         <Banner tone="amber" action={<Button size="sm" onClick={() => refreshConsole(target.id)} icon="refresh">Retry</Button>}>
-          <strong className="font-semibold">{target.name} is offline.</strong> Installed badges and installs are unavailable until PKG Manager is running on it.
+          <strong className="font-semibold">{target.name} is offline.</strong> {isSwitch(target)
+            ? <>Open DBI on it and choose “Run FTP server”. Games you queue before that wait for it.</>
+            : <>Installed badges and installs are unavailable until {installerName(target)} is running on it.</>}
         </Banner>
       )}
 
       {!hasFolders ? (
         <EmptyState glyph="folder" title="No library folders" action={!guest && <Link to="/settings" className="ps5-focus-item px-5 py-2.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold">Add a folder</Link>}>
-          Point PKG Shelf at the folders that hold your PS4 and PS5 <span className="font-mono text-zinc-300">.pkg</span> files. Sub-folders are scanned too.
+          Point PKG Shelf at the folders that hold your PlayStation (<span className="font-mono text-zinc-300">.pkg</span>) and Nintendo Switch (<span className="font-mono text-zinc-300">.nsp .nsz .xci .xcz</span>) games. Sub-folders are scanned too.
         </EmptyState>
       ) : library.packages.length === 0 ? (
         scanning ? (
@@ -246,7 +249,7 @@ export default function LibraryView() {
               <Link to="/settings" className="ps5-focus-item px-4 py-2.5 rounded bg-white/10 hover:bg-white/15 border border-white/10 text-sm font-semibold">Library folders</Link>
             </>}
           >
-            No <span className="font-mono text-zinc-300">.pkg</span> files were found in {plural(guest ? library.roots.length : settings.libraryPaths.length, 'library folder')}.
+            No PlayStation or Switch packages were found in {plural(guest ? library.roots.length : settings.libraryPaths.length, 'library folder')}.
           </EmptyState>
         )
       ) : groups.length === 0 ? (

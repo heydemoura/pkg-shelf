@@ -1,27 +1,41 @@
 // Registered consoles: persistence, reachability polling and a per-console cache
 // of install eligibility (what PKG Manager answers on /api/upload/check).
+//
+// `type` is 'playstation' (PKG Manager) or 'switch' (DBI's FTP server). DBI only
+// takes files: it reports neither storage nor installed games, so for a Switch
+// PKG Shelf remembers what it installed itself.
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
 import { JsonStore } from '../store.js';
 import { HttpError } from '../http.js';
+import { DBI_FILES_PORT, DBI_INSTALL_PORT, probeDbi } from '../switch/dbi.js';
 import { ConsoleClient, MIN_PKG_MANAGER, versionAtLeast } from './client.js';
 
 // Consoles are polled often while someone has the interface open and rarely
 // otherwise, so an idle server leaves them alone.
 const POLL_WATCHED_MS = 12000;
 const POLL_IDLE_MS = 90000;
+const SWITCH_POLL_MS = 30000; // each check is a connection DBI has to answer
 const ELIGIBILITY_TTL_MS = 5 * 60000;
 const CHECK_CONCURRENCY = 3;
 const CHECK_BACKOFF_MS = 10000; // after a check could not reach the console
 const ACTIVE_STATES = new Set(['checking', 'preparing', 'installing', 'canceling']);
 const PENDING_STATES = new Set(['queued', 'checking', 'preparing', 'installing', 'canceling', 'blocked']);
 
+export const isSwitch = (entry) => entry?.type === 'switch';
+// Whether a package can go to a console at all.
+export const fits = (entry, pkg) => isSwitch(entry) === (pkg.platform === 'Switch');
+export const MISFIT = { switch: 'This is a PlayStation package', playstation: 'This is a Nintendo Switch package' };
+
 function validate(input, existing, selfId) {
-  const host = String(input.host ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  const type = input.type === undefined ? 'playstation' : input.type;
+  if (type !== 'playstation' && type !== 'switch') throw new HttpError(400, 'Unknown console type');
+  const defaultPort = type === 'switch' ? DBI_INSTALL_PORT : 8844;
+  const host = String(input.host ?? '').trim().replace(/^(https?|ftp):\/\//i, '').replace(/\/.*$/, '');
   let hostname = host;
-  let port = input.port === undefined || input.port === '' || input.port === null ? 8844 : Number(input.port);
+  let port = input.port === undefined || input.port === '' || input.port === null ? defaultPort : Number(input.port);
   // Accept "192.168.0.10:8844" pasted into the address field.
   const withPort = /^([^:\s]+):(\d{1,5})$/.exec(host);
   if (withPort) {
@@ -33,16 +47,18 @@ function validate(input, existing, selfId) {
   const looksNumeric = /^[\d.]+$/.test(hostname);
   if (!(net.isIP(hostname) || (validHostname && !looksNumeric))) throw new HttpError(400, `"${hostname}" is not a valid IP address or host name`);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, 'Port must be between 1 and 65535');
-  const name = String(input.name ?? '').trim().slice(0, 48) || `PS5 (${hostname})`;
+  if (type === 'switch' && port === DBI_FILES_PORT) throw new HttpError(400, `Port ${DBI_FILES_PORT} only copies files to the SD card. DBI installs on port ${DBI_INSTALL_PORT}.`);
+  const name = String(input.name ?? '').trim().slice(0, 48) || `${type === 'switch' ? 'Switch' : 'PS5'} (${hostname})`;
   const clash = existing.find((entry) => entry.id !== selfId && entry.host.toLowerCase() === hostname.toLowerCase() && entry.port === port);
   if (clash) throw new HttpError(409, `${clash.name} already uses ${hostname}:${port}`);
+  if (type === 'switch') return { type, name, host: hostname, port };
   // The console's FTP server (ftpsrv) is used to read trophy data.
   const ftpPort = input.ftpPort === undefined || input.ftpPort === '' || input.ftpPort === null ? 2121 : Number(input.ftpPort);
   if (!Number.isInteger(ftpPort) || ftpPort < 1 || ftpPort > 65535) throw new HttpError(400, 'FTP port must be between 1 and 65535');
   // The console's ELF loader (elfldr) runs the payload that uninstalls games.
   const loaderPort = input.loaderPort === undefined || input.loaderPort === '' || input.loaderPort === null ? 9021 : Number(input.loaderPort);
   if (!Number.isInteger(loaderPort) || loaderPort < 1 || loaderPort > 65535) throw new HttpError(400, 'ELF loader port must be between 1 and 65535');
-  return { name, host: hostname, port, ftpPort, loaderPort };
+  return { type, name, host: hostname, port, ftpPort, loaderPort };
 }
 
 function summarizeQueue(queue) {
@@ -87,7 +103,8 @@ export class ConsoleRegistry extends EventEmitter {
 
   async #poll() {
     clearTimeout(this.#timer);
-    await Promise.allSettled(this.#store.data.consoles.map((entry) => this.refresh(entry.id)));
+    const due = this.#store.data.consoles.filter((entry) => !isSwitch(entry) || Date.now() - (this.#status.get(entry.id)?.checkedAt || 0) >= SWITCH_POLL_MS);
+    await Promise.allSettled(due.map((entry) => this.refresh(entry.id)));
     if (this.#stopped) return;
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => this.#poll(), this.#watched ? POLL_WATCHED_MS : POLL_IDLE_MS);
@@ -119,7 +136,9 @@ export class ConsoleRegistry extends EventEmitter {
   client(id) { return new ConsoleClient(this.#entry(id)); }
 
   #view(entry) {
-    return { ...entry, url: `http://${entry.host}:${entry.port}`, status: this.#status.get(entry.id) || { state: 'unknown', online: false, checkedAt: 0 } };
+    const { installed, ...visible } = entry;
+    const scheme = isSwitch(entry) ? 'ftp' : 'http';
+    return { type: 'playstation', ...visible, url: `${scheme}://${entry.host}:${entry.port}`, status: this.#status.get(entry.id) || { state: 'unknown', online: false, checkedAt: 0 } };
   }
 
   create(input) {
@@ -134,7 +153,9 @@ export class ConsoleRegistry extends EventEmitter {
 
   update(id, input) {
     const entry = this.#entry(id);
-    const fields = validate({ name: entry.name, host: entry.host, port: entry.port, ftpPort: entry.ftpPort, loaderPort: entry.loaderPort, ...input }, this.#store.data.consoles, id);
+    const { type = 'playstation' } = entry;
+    if (input.type !== undefined && input.type !== type) throw new HttpError(400, 'Add the console again to change its type');
+    const fields = validate({ name: entry.name, host: entry.host, port: entry.port, ftpPort: entry.ftpPort, loaderPort: entry.loaderPort, ...input, type }, this.#store.data.consoles, id);
     const moved = fields.host !== entry.host || fields.port !== entry.port;
     Object.assign(entry, fields);
     this.#store.touch();
@@ -158,7 +179,8 @@ export class ConsoleRegistry extends EventEmitter {
 
   // One-off reachability test for an address that is not saved yet.
   async probe(input) {
-    const { host, port } = validate({ ...input, name: 'probe' }, []);
+    const { type, host, port } = validate({ ...input, name: 'probe' }, []);
+    if (type === 'switch') return { type, host, port, ...await probeDbi(host, port) };
     const client = new ConsoleClient({ host, port });
     try {
       const version = await client.version();
@@ -171,6 +193,7 @@ export class ConsoleRegistry extends EventEmitter {
 
   async refresh(id) {
     if (!this.has(id)) return null;
+    if (isSwitch(this.#entry(id))) return this.#refreshSwitch(id);
     const client = this.client(id);
     const previous = this.#status.get(id);
     let status;
@@ -193,6 +216,63 @@ export class ConsoleRegistry extends EventEmitter {
     return status;
   }
 
+  // Set by the app: true while an install holds the connection to a Switch.
+  inUse = () => false;
+
+  async #refreshSwitch(id) {
+    const { host, port } = this.#entry(id);
+    const previous = this.#status.get(id);
+    const answer = this.inUse(id) ? { online: true } : await probeDbi(host, port);
+    if (!this.has(id)) return null;
+    const now = Date.now();
+    const status = {
+      state: answer.online ? 'online' : 'offline', online: answer.online, version: '', supported: true, storage: null,
+      error: answer.error || '', checkedAt: now, lastSeenAt: answer.online ? now : previous?.lastSeenAt || 0, pending: 0, activity: null,
+    };
+    this.#status.set(id, status);
+    if (previous?.online !== status.online || previous?.error !== status.error) this.emit('change');
+    return status;
+  }
+
+  // ---- what PKG Shelf installed on a Switch -----------------------------------
+  markInstalled(id, pkg) {
+    if (!this.has(id)) return;
+    const entry = this.#entry(id);
+    entry.installed ||= {};
+    for (const content of [pkg, ...(pkg.bundled || [])]) {
+      if (!content.content_id) continue;
+      entry.installed[content.content_id] = {
+        title_id: pkg.title_id, version: content.content_version || 0, shown: content === pkg ? pkg.app_version || '' : '', at: Date.now(),
+      };
+    }
+    this.#store.touch();
+    this.#scheduleEligibilityEvent(id);
+  }
+
+  forgetInstalled(id, titleId) {
+    const entry = this.#entry(id);
+    entry.installed = Object.fromEntries(Object.entries(entry.installed || {}).filter(([, item]) => item.title_id !== titleId));
+    this.#store.touch();
+    this.#scheduleEligibilityEvent(id);
+  }
+
+  #switchEligibility(entry) {
+    const items = {};
+    for (const pkg of this.#library.all()) {
+      if (!fits(entry, pkg)) {
+        items[pkg.id] = misfit(entry);
+        continue;
+      }
+      const known = entry.installed?.[pkg.content_id];
+      // Always installable: the game may have been deleted on the console since.
+      items[pkg.id] = {
+        can_install: true, install_disabled_reason: '', is_installed: Boolean(known), installed_version: known?.shown || '',
+        is_current: Boolean(known) && known.version >= (pkg.content_version || 0), installed_at: known?.at || 0,
+      };
+    }
+    return { consoleId: entry.id, online: this.isOnline(entry.id), supported: true, refreshing: false, revision: 0, updatedAt: Date.now(), items };
+  }
+
   isOnline(id) { return Boolean(this.#status.get(id)?.online); }
 
   // ---- eligibility -------------------------------------------------------
@@ -208,7 +288,8 @@ export class ConsoleRegistry extends EventEmitter {
   // Asked for by the interface: answers from the cache and tops it up, so
   // stale entries are only re-checked while somebody is looking.
   eligibility(id) {
-    this.#entry(id);
+    const entry = this.#entry(id);
+    if (isSwitch(entry)) return this.#switchEligibility(entry);
     const bucket = this.#bucket(id);
     this.#syncEligibility(id);
     return {
@@ -224,13 +305,17 @@ export class ConsoleRegistry extends EventEmitter {
 
   // Queues checks for packages that are new, changed or stale.
   #syncEligibility(id, { force = false, titleId = null, refreshStale = true } = {}) {
-    if (!this.has(id)) return;
+    if (!this.has(id) || isSwitch(this.#entry(id))) return;
     const bucket = this.#bucket(id);
     const now = Date.now();
     const known = new Set();
     for (const pkg of this.#library.all()) {
       known.add(pkg.id);
       if (titleId && pkg.title_id !== titleId) continue;
+      if (!fits(null, pkg)) { // never asked: PKG Manager knows nothing about Switch packages
+        bucket.items.set(pkg.id, misfit(null));
+        continue;
+      }
       const current = bucket.items.get(pkg.id);
       const fresh = current && current.key === checkKey(pkg) && (!refreshStale || now - current.checkedAt < ELIGIBILITY_TTL_MS);
       if (force || titleId || !fresh) bucket.queue.add(pkg.id);
@@ -315,6 +400,10 @@ export class ConsoleRegistry extends EventEmitter {
       installed_version: answer.installed_version || '',
     };
   }
+}
+
+function misfit(entry) {
+  return { can_install: false, install_disabled_reason: isSwitch(entry) ? MISFIT.switch : MISFIT.playstation, is_installed: false, installed_version: '', other_platform: true };
 }
 
 export function checkDetails(pkg) {

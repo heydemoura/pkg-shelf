@@ -6,14 +6,16 @@
 //                       [--speed 60MiB] [--no-covers]
 //
 // It writes sparse fixture packages (a "41 GB" game takes a few hundred KiB on
-// disk), starts two mock consoles that behave like PKG Manager, registers a
-// third address where nothing answers, and serves the normal web interface.
+// disk), starts two mock consoles that behave like PKG Manager and one that
+// behaves like DBI on a Switch, registers an address where nothing answers, and serves the normal web interface.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../server/app.js';
 import { PACKAGE, PROJECT_ROOT } from '../server/config.js';
+import { writeSwitchDemo } from './lib/switch-demo.mjs';
 import { startMockConsole } from './mock-console.mjs';
+import { startMockDbi } from './mock-dbi.mjs';
 import { catalogueSeed, writeDemoLibrary } from './make-fixtures.mjs';
 
 const GiB = 1024 ** 3;
@@ -38,6 +40,7 @@ const PRESETS = {
     storage: { internal: { free: 96.4 * GiB, total: 825.2 * GiB } },
     installed: [['PPSA10004', 'base'], ['CUSA20002', 'base']],
   },
+  switch: { name: 'Switch · Living Room', host: '127.0.0.14' },
   // Registered but never started: shows the offline state.
   office: { name: 'PS5 · Office', host: '127.0.0.13' },
 };
@@ -58,9 +61,19 @@ async function startConsole(preset, catalogue, options) {
   }
 }
 
+async function startDbi(speed) {
+  const options = { speed, finishMs: 1500, sticky: true };
+  try {
+    return await startMockDbi({ ...options, host: PRESETS.switch.host, port: 6000 });
+  } catch (error) {
+    if (!['EADDRNOTAVAIL', 'EADDRINUSE', 'EACCES'].includes(error.code)) throw error;
+    return startMockDbi(options);
+  }
+}
+
 export async function startDemo({
   dir = path.join(PROJECT_ROOT, '.demo'), host = '127.0.0.1', port = 8833, small = false, covers = true,
-  speed = 60 * MiB, reset = true, consoles: registerConsoles = true, library: configureLibrary = true, parser, mock = {},
+  speed = 60 * MiB, reset = true, consoles: registerConsoles = true, library: configureLibrary = true, switch: withSwitch = true, parser, mock = {},
 } = {}) {
   const libraryDir = path.join(dir, 'library');
   const dataDir = path.join(dir, 'data');
@@ -81,11 +94,14 @@ export async function startDemo({
     }
   }
   const catalogue = await writeDemoLibrary(libraryDir, { small, icons });
+  const switchKeys = path.join(dir, 'prod.keys');
+  if (withSwitch) await writeSwitchDemo(libraryDir, switchKeys);
 
   const pro = await startConsole(PRESETS.pro, catalogue, { speed, ...mock });
   const slim = await startConsole(PRESETS.slim, catalogue, { speed, ...mock });
+  const dbi = withSwitch ? await startDbi(speed) : null;
   const app = await createApp({
-    host, port, dataDir, webDir: path.join(PROJECT_ROOT, 'web', 'dist'), initialLibraryPaths: configureLibrary ? [libraryDir] : [], version: PACKAGE.version,
+    host, port, dataDir, webDir: path.join(PROJECT_ROOT, 'web', 'dist'), initialLibraryPaths: configureLibrary ? [libraryDir] : [], version: PACKAGE.version, switchKeys: withSwitch ? switchKeys : '',
   }, { parser });
   const address = await app.listen();
 
@@ -93,6 +109,7 @@ export async function startDemo({
   if (registerConsoles && app.consoles.list().length === 0) {
     registered.pro = app.consoles.create({ name: PRESETS.pro.name, host: pro.host, port: pro.port, loaderPort: pro.loaderPort });
     registered.slim = app.consoles.create({ name: PRESETS.slim.name, host: slim.host, port: slim.port, loaderPort: slim.loaderPort });
+    if (dbi) registered.switch = app.consoles.create({ type: 'switch', name: PRESETS.switch.name, host: dbi.host, port: dbi.port });
     registered.office = app.consoles.create({ name: PRESETS.office.name, host: PRESETS.office.host, port: 8844 });
   }
 
@@ -100,10 +117,11 @@ export async function startDemo({
     app, catalogue, libraryDir, dataDir, registered,
     url: `http://${host === '0.0.0.0' ? 'localhost' : host}:${address.port}`,
     mocks: { pro, slim },
+    dbi,
     presets: PRESETS,
     async stop() {
       await app.close();
-      await Promise.all([pro.close(), slim.close()]);
+      await Promise.all([pro.close(), slim.close(), dbi?.close()]);
     },
   };
 }

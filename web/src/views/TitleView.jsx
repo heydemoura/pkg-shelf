@@ -6,7 +6,7 @@ import { useApp } from '../lib/store.jsx';
 import { useAuth } from '../lib/auth.jsx';
 import { Link, useRouter } from '../lib/router.jsx';
 import { canQueue, disabledLabel, groupTitles, isQueued, PENDING_STATES } from '../lib/titles.js';
-import { formatBytes, formatDate, formatVersion, plural, sdkHex, isOutdated, tooOldText } from '../lib/format.js';
+import { PLATFORM_NAME, formatBytes, formatDate, formatVersion, plural, sdkHex, fitsConsole, installerName, isOutdated, isSwitch, tooOldText } from '../lib/format.js';
 import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
 import { Banner, Button, Chip, Cover, DownloadLink, EmptyState, Icon, Modal, PlatformBadge } from '../components/ui.jsx';
 import { consoleTone } from '../components/layout.jsx';
@@ -15,7 +15,9 @@ import { HowLongToBeat } from '../components/hltb.jsx';
 import { setIdForTitle } from '../lib/trophies.js';
 
 const CATEGORY_HINT = { gd: 'game', gp: 'patch', ac: 'additional content', al: 'additional license', bd: 'disc game', gc: 'game content', wt: 'web app', gda: 'system app', gdc: 'non-game app' };
-const CONTAINER_LABEL = { CNT: 'CNT (PS4 layout)', FIH: 'FIH (PS5 layout)', LIH: 'LIH (PS5 patch layout)', MPKG: 'PS5MPKG1 (multi-part)' };
+const CONTAINER_LABEL = { CNT: 'CNT (PS4 layout)', FIH: 'FIH (PS5 layout)', LIH: 'LIH (PS5 patch layout)', MPKG: 'PS5MPKG1 (multi-part)', NSP: 'NSP', NSZ: 'NSZ (compressed)', XCI: 'XCI (game card image)', XCZ: 'XCZ (compressed game card image)' };
+
+const fileType = (pkg) => `.${pkg.filename.split('.').pop().toLowerCase()}`;
 
 // USB extended storage takes PS4 titles only (PKG Manager: utils/installStorage.js).
 function maxFree(storage, platform) {
@@ -36,6 +38,9 @@ function useInstallActions() {
   const describe = (pkg, noun) => {
     if (!target) return { disabled: true, label: 'No Console' };
     if (isQueued(pkg, installs, target.id)) return { disabled: true, label: 'Queued', queued: true };
+    if (!fitsConsole(target, pkg.platform)) return { disabled: true, label: isSwitch(target) ? 'Needs a PlayStation' : 'Needs a Switch' };
+    // DBI is usually opened after pressing Install: the queue waits for it.
+    if (isSwitch(target)) return { disabled: false, label: pkg.is_current ? `${noun === 'Base' ? 'Install' : verb} again` : `${verb} ${noun}` };
     if (!online) return { disabled: true, label: 'Console Offline' };
     if (isOutdated(target)) return { disabled: true, label: 'Update PKG Manager', outdated: true };
     const free = maxFree(target.status.storage, pkg.platform);
@@ -67,7 +72,7 @@ function PackageRow({ pkg, noun, tone, title, actions }) {
           <div className="flex items-center gap-x-2.5 gap-y-1 flex-wrap">
             <span className="text-base font-bold text-white">{title}</span>
             <span className="text-xs sm:text-sm font-mono text-zinc-400">({formatBytes(pkg.file_size)})</span>
-            {pkg.sdk_target && <Chip tone="cyan" mono className="!text-[10px] !py-0.5 !px-2">SDK target: {pkg.sdk_target}</Chip>}
+            {pkg.platform !== 'Switch' && pkg.sdk_target && <Chip tone="cyan" mono className="!text-[10px] !py-0.5 !px-2">SDK target: {pkg.sdk_target}</Chip>}
             {pkg.is_multipart && <Chip tone="amber" className="!text-[10px] !py-0.5 !px-2">Part {pkg.part_index} of {pkg.total_parts}</Chip>}
           </div>
           <p className="text-xs font-mono text-zinc-500 truncate mt-0.5" title={pkg.path}>{pkg.relative || pkg.filename}</p>
@@ -91,13 +96,13 @@ function PackageRow({ pkg, noun, tone, title, actions }) {
   );
 }
 
-function DlcCard({ pkg, actions }) {
+function DlcCard({ pkg, actions, icon }) {
   const state = actions.describe(pkg, 'DLC');
   const { guest } = useAuth();
   return (
     <div className={`w-full flex flex-col justify-between rounded p-2.5 border ${pkg.is_dlc_installed ? 'card-darked-out' : 'bg-ps-card border-white/10'}`}>
       <div>
-        <Cover icon={pkg.icon} title={pkg.title_name}>
+        <Cover icon={pkg.icon || icon} title={pkg.title_name}>
           {pkg.is_dlc_installed && <span className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-emerald-600/90 text-[10px] font-bold text-white border border-emerald-400/30">INSTALLED</span>}
           <span className="absolute bottom-2 right-2 z-20 text-[10px] font-bold px-1.5 py-0.5 rounded border bg-emerald-950/80 text-emerald-300/90 border-emerald-800/40">DLC</span>
         </Cover>
@@ -172,6 +177,54 @@ function UninstallAction({ group }) {
   );
 }
 
+// What stands between this game and the target console: the wrong kind of
+// console, or a Switch where DBI still has to be opened.
+function ConsoleHint({ group }) {
+  const { target, consoles, setTargetId } = useApp();
+  const { guest } = useAuth();
+  if (guest || !target) return null;
+  if (!fitsConsole(target, group.platform)) {
+    const others = consoles.filter((entry) => fitsConsole(entry, group.platform));
+    const other = others.find((entry) => entry.status?.online) || others[0];
+    const needed = group.platform === 'Switch' ? 'Nintendo Switch' : 'PlayStation';
+    return (
+      <Banner
+        tone="blue"
+        icon="info"
+        action={other
+          ? <Button size="sm" icon="target" onClick={() => setTargetId(other.id)} className="shrink-0">Use {other.name}</Button>
+          : <Link to="/consoles?add=1" className="ps5-focus-item shrink-0 px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold text-center">Add console</Link>}
+      >
+        This is a {needed} game, and the install target is <strong className="font-semibold">{target.name}</strong>.
+      </Banner>
+    );
+  }
+  if (isSwitch(target) && target.status?.state === 'offline') {
+    return <Banner tone="amber"><strong className="font-semibold">DBI is not open on {target.name}.</strong> Choose “Run FTP server” in DBI. You can queue games now: they wait up to 10 minutes for it.</Banner>;
+  }
+  return null;
+}
+
+// DBI can't say what is on the console: installed badges come from PKG Shelf's
+// own installs, and this takes a game deleted on the console off that list.
+function ForgetAction({ group }) {
+  const { target, forgetInstalled } = useApp();
+  const [busy, setBusy] = useState(false);
+  const installed = group.items.filter((pkg) => pkg.is_installed);
+  if (!isSwitch(target) || !installed.length) return null;
+  const forget = async () => {
+    setBusy(true);
+    await forgetInstalled(target.id, group.title_id);
+    setBusy(false);
+  };
+  return (
+    <div className="text-xs text-zinc-400 leading-relaxed text-center space-y-1.5">
+      <p>Installed from PKG Shelf on {formatDate(Math.max(...installed.map((pkg) => pkg.installed_at)))}. Deleted it on the Switch?</p>
+      <Button size="sm" onClick={forget} busy={busy}>Mark as not installed</Button>
+    </div>
+  );
+}
+
 function MetaRow({ label, children, mono = true }) {
   if (children === null || children === undefined || children === '' || children === false) return null;
   return (
@@ -184,17 +237,23 @@ function MetaRow({ label, children, mono = true }) {
 
 function Metadata({ group, meta }) {
   const pkg = group.primaryPkg;
+  const handheld = pkg.platform === 'Switch';
+  const bundled = pkg.bundled || [];
   const localized = Object.entries(pkg.localized_titles || {});
   return (
     <div className="rounded bg-ps-card border border-white/10 p-5 sm:p-6">
       <dl>
         <MetaRow label="Title" mono={false}>{pkg.title_name}</MetaRow>
+        <MetaRow label="Publisher" mono={false}>{pkg.publisher}</MetaRow>
         <MetaRow label="Title ID">{pkg.title_id}</MetaRow>
-        <MetaRow label="Content ID">{pkg.content_id}</MetaRow>
-        <MetaRow label="Version">{formatVersion(pkg.app_version)}</MetaRow>
+        {!(handheld && pkg.content_id === pkg.title_id) && <MetaRow label="Content ID">{pkg.content_id}</MetaRow>}
+        <MetaRow label="Version">{[formatVersion(pkg.app_version), handheld && !pkg.limited && pkg.content_version ? `content version ${pkg.content_version}` : ''].filter(Boolean).join(' · ')}</MetaRow>
         <MetaRow label="Type">{pkg.pkg_type}{pkg.category ? ` · category ${pkg.category}${CATEGORY_HINT[pkg.category] ? ` (${CATEGORY_HINT[pkg.category]})` : ''}` : ''}</MetaRow>
-        <MetaRow label="Platform">{[pkg.platform, CONTAINER_LABEL[pkg.container]].filter(Boolean).join(' · ')}</MetaRow>
-        <MetaRow label="SDK">{pkg.sdk_version ? `${pkg.sdk_target || 'unknown'} (${sdkHex(pkg.sdk_version)})` : ''}</MetaRow>
+        <MetaRow label="Platform">{[PLATFORM_NAME[pkg.platform] || pkg.platform, CONTAINER_LABEL[pkg.container]].filter(Boolean).join(' · ')}</MetaRow>
+        <MetaRow label="Needs system">{pkg.required_system ? `${pkg.required_system} or newer` : ''}</MetaRow>
+        <MetaRow label="Installed size">{pkg.install_size ? formatBytes(pkg.install_size) : ''}</MetaRow>
+        <MetaRow label="Also inside">{bundled.map((item) => `${item.pkg_type} ${item.content_id}${item.content_version ? ` (v${item.content_version})` : ''}`).join(', ')}</MetaRow>
+        <MetaRow label="SDK">{handheld ? pkg.sdk_target : pkg.sdk_version ? `${pkg.sdk_target || 'unknown'} (${sdkHex(pkg.sdk_version)})` : ''}</MetaRow>
         <MetaRow label="Language">{pkg.default_language}</MetaRow>
         {localized.length > 1 && (
           <MetaRow label="Localized" mono={false}>
@@ -211,7 +270,7 @@ function Metadata({ group, meta }) {
       {meta && (
         <p className="text-[11px] text-zinc-500 mt-4 flex items-start gap-2">
           <Icon name="info" className="w-3.5 h-3.5 mt-px" />
-          <span>Read from the package with PKG Manager's parser (pkg_parser.c, v{meta.parser.version} @ {meta.parser.commit.slice(0, 7)}).</span>
+          <span>{handheld ? (pkg.limited ? `${pkg.limited}.` : "Read from the package's own content list and control data (CNMT, NACP).") : <>Read from the package with PKG Manager's parser (pkg_parser.c, v{meta.parser.version} @ {meta.parser.commit.slice(0, 7)}).</>}</span>
         </p>
       )}
     </div>
@@ -282,12 +341,13 @@ export default function TitleView({ id }) {
 
   const { base, updates, dlcs, others } = group;
   const baseState = base ? actions.describe(base, 'Base') : null;
-  const baseDone = base && base.is_installed && base.can_install === false;
+  const baseDone = base && base.is_installed && (base.is_current || base.can_install === false);
   const latest = updates[0];
   const comboReady = base && latest && baseState && !baseState.disabled;
   const dlcsToAdd = dlcs.filter((pkg) => !pkg.is_dlc_installed && !actions.describe(pkg, 'DLC').disabled);
-  const baseLabel = base ? `Base ${formatVersion(base.app_version) || 'v1.00'}` : '';
-  const checking = target && target.status?.online && !isOutdated(target) && !group.known;
+  const baseLabel = base ? ['Base', formatVersion(base.app_version) || (group.platform === 'Switch' ? '' : 'v1.00')].filter(Boolean).join(' ') : '';
+  const fits = !target || fitsConsole(target, group.platform);
+  const checking = fits && target && target.status?.online && !isOutdated(target) && !group.known;
 
   return (
     <div className="max-w-6xl mx-auto space-y-6 pb-6">
@@ -314,7 +374,8 @@ export default function TitleView({ id }) {
               <h2 className="text-3xl sm:text-4xl font-black text-white leading-tight break-words">{group.title_name}</h2>
               <div className="flex items-center gap-2 mt-3 flex-wrap">
                 {group.title_id && <Chip mono>{group.title_id}</Chip>}
-                {group.primaryPkg.sdk_target && <Chip tone="cyan" mono>SDK target: {group.primaryPkg.sdk_target}</Chip>}
+                {group.platform !== 'Switch' && group.primaryPkg.sdk_target && <Chip tone="cyan" mono>SDK target: {group.primaryPkg.sdk_target}</Chip>}
+                {group.primaryPkg.publisher && <Chip>{group.primaryPkg.publisher}</Chip>}
                 <Chip mono>Total: {formatBytes(group.totalSize)}</Chip>
                 {group.isBaseInstalled && <Chip tone="emerald">Base Installed{group.installedVersion ? ` (${group.installedVersion})` : ''}</Chip>}
               </div>
@@ -326,7 +387,7 @@ export default function TitleView({ id }) {
                     <Led tone={consoleTone(target)} pulse={checking} />
                     <span className="font-semibold text-zinc-200">{target.name}</span>
                     <span className="text-zinc-500">
-                      {!target.status?.online ? (target.status?.state === 'unknown' ? 'checking…' : 'offline')
+                      {!fits ? 'other platform' : !target.status?.online ? (isSwitch(target) ? 'DBI is not open' : target.status?.state === 'unknown' ? 'checking…' : 'offline')
                         : isOutdated(target) ? 'PKG Manager needs an update'
                         : checking ? 'checking installed version…'
                         : group.isBaseInstalled ? (group.isEverythingInstalled ? 'everything installed' : group.hasNewContent ? 'new content available' : 'installed')
@@ -338,7 +399,7 @@ export default function TitleView({ id }) {
                 )}
               </div>}
 
-              {!guest && !group.isBaseInstalled && !base && (updates.length > 0 || dlcs.length > 0) && (
+              {!guest && group.platform !== 'Switch' && !group.isBaseInstalled && !base && (updates.length > 0 || dlcs.length > 0) && (
                 <p className="text-xs text-amber-300 mt-3 font-medium">Base package is required to install updates and DLC.</p>
               )}
             </div>
@@ -348,12 +409,12 @@ export default function TitleView({ id }) {
           <div className="shrink-0 w-full lg:w-auto lg:min-w-[19rem] space-y-2.5">
             {guest ? (
               base ? (
-                <DownloadLink pkg={base} size="lg" tone="primary" label={`Download base .pkg (${formatBytes(base.file_size)})`} className="w-full font-bold" />
+                <DownloadLink pkg={base} size="lg" tone="primary" label={`Download base ${fileType(base)} (${formatBytes(base.file_size)})`} className="w-full font-bold" />
               ) : (
-                <div className="px-5 py-3 rounded bg-white/5 border border-white/10 text-sm font-medium text-zinc-400 text-center">No Base PKG in Library</div>
+                <div className="px-5 py-3 rounded bg-white/5 border border-white/10 text-sm font-medium text-zinc-400 text-center">No Base Package in Library</div>
               )
             ) : !base ? (
-              <div className="px-5 py-3 rounded bg-white/5 border border-white/10 text-sm font-medium text-zinc-400 text-center">No Base PKG in Library</div>
+              <div className="px-5 py-3 rounded bg-white/5 border border-white/10 text-sm font-medium text-zinc-400 text-center">No Base Package in Library</div>
             ) : baseDone ? (
               <div className="px-6 py-3 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-base font-bold flex items-center justify-center gap-2">
                 <Icon name="check" className="w-5 h-5" strokeWidth={2.5} />
@@ -378,15 +439,16 @@ export default function TitleView({ id }) {
                 </Button>
               </div>
             )}
-            {!guest && base && <DownloadLink pkg={base} size="sm" label={`Download base .pkg (${formatBytes(base.file_size)})`} className="w-full" />}
-            {!guest && <UninstallAction group={group} />}
+            {!guest && base && <DownloadLink pkg={base} size="sm" label={`Download base ${fileType(base)} (${formatBytes(base.file_size)})`} className="w-full" />}
+            {!guest && (isSwitch(target) ? <ForgetAction group={group} /> : <UninstallAction group={group} />)}
           </div>
         </div>
 
-        {isOutdated(target) && <Banner tone="amber">{tooOldText(target.status.version)}</Banner>}
-        {target && target.status?.state === 'offline' && (
+        <ConsoleHint group={group} />
+        {fits && isOutdated(target) && <Banner tone="amber">{tooOldText(target.status.version)}</Banner>}
+        {fits && !isSwitch(target) && target?.status?.state === 'offline' && (
           <Banner tone="amber">
-            <strong className="font-semibold">{target.name} is offline.</strong> Start PKG Manager on the console{consoles.length > 1 ? ', or pick another target in the header' : ''} to install from here.
+            <strong className="font-semibold">{target.name} is offline.</strong> Start {installerName(target)} on the console{consoles.length > 1 ? ', or pick another target in the header' : ''} to install from here.
           </Banner>
         )}
       </div>
@@ -421,7 +483,7 @@ export default function TitleView({ id }) {
             Downloadable content
           </SectionHeading>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5">
-            {dlcs.map((pkg) => <DlcCard key={pkg.id} pkg={pkg} actions={actions} />)}
+            {dlcs.map((pkg) => <DlcCard key={pkg.id} pkg={pkg} actions={actions} icon={group.platform === 'Switch' ? group.icon : null} />)}
           </div>
         </section>
       )}
@@ -435,7 +497,7 @@ export default function TitleView({ id }) {
         </section>
       )}
 
-      <TitleTrophies setId={setIdForTitle(trophies, group.title_id, target?.id)} />
+      {group.platform !== 'Switch' && <TitleTrophies setId={setIdForTitle(trophies, group.title_id, target?.id)} />}
 
       <section className="space-y-3">
         <SectionHeading tone="zinc">Metadata</SectionHeading>

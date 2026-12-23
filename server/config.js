@@ -7,7 +7,7 @@ import { HLTB_URL } from './hltb/client.js';
 export const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PACKAGE = JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
 
-const HELP = `PKG Shelf ${PACKAGE.version} - FPKG library with direct install to PKG Manager consoles
+const HELP = `PKG Shelf ${PACKAGE.version} - PlayStation and Switch package library with direct install to consoles
 
 Usage: pkg-shelf [options]
 
@@ -17,6 +17,10 @@ Usage: pkg-shelf [options]
                                                      (PKGSHELF_DATA, default ./data)
   --library <dir>    Add a library folder on first start (repeatable)
                                                      (PKGSHELF_LIBRARY, separated by "${path.delimiter}")
+  --switch-keys <f>  prod.keys of your Switch, to read names and icons from
+                     Switch packages
+                                                     (PKGSHELF_SWITCH_KEYS, default <data>/prod.keys,
+                                                     then ~/.switch/prod.keys)
   --web <dir>        Serve the web UI from this folder (default web/dist)
   --clear-password   Remove the password (if you forgot it) and exit
   --trust-proxy <ip> A reverse proxy in front of PKG Shelf (repeatable): wrong
@@ -40,7 +44,7 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env) {
       flags.clearPassword = true;
       continue;
     }
-    const match = /^--(host|port|data|library|web|trust-proxy)(?:=(.*))?$/.exec(arg);
+    const match = /^--(host|port|data|library|web|switch-keys|trust-proxy)(?:=(.*))?$/.exec(arg);
     if (!match) throw new Error(`Unknown option: ${arg}\n\n${HELP}`);
     const value = match[2] ?? argv[++i];
     if (value === undefined) throw new Error(`Option --${match[1]} needs a value`);
@@ -57,6 +61,7 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env) {
     dataDir: path.resolve(flags.data ?? env.PKGSHELF_DATA ?? path.join(PROJECT_ROOT, 'data')),
     webDir: path.resolve(flags.web ?? path.join(PROJECT_ROOT, 'web', 'dist')),
     initialLibraryPaths: [...flags.library, ...envLibrary].map((entry) => path.resolve(entry)),
+    switchKeys: flags['switch-keys'] || env.PKGSHELF_SWITCH_KEYS ? path.resolve(flags['switch-keys'] || env.PKGSHELF_SWITCH_KEYS) : '',
     version: PACKAGE.version,
     clearPassword: flags.clearPassword,
     trustProxy: [...flags.trustProxy, ...String(env.PKGSHELF_TRUST_PROXY || '').split(/[\s,]+/)].map((entry) => entry.trim()).filter(Boolean),

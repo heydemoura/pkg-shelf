@@ -1,7 +1,8 @@
-// Minimal read-only FTP client for the console's FTP server (ftpsrv, port 2121).
+// Minimal FTP client for the servers consoles run: ftpsrv on a PS5 (port 2121,
+// trophies) and DBI on a Switch (port 6000, installs; see switch/dbi.js).
 //
-// Only what trophy collection needs: anonymous login, passive mode, directory
-// listings with MLSD and file reads with RETR, optionally a byte range via REST.
+// Only what those need: anonymous login, passive mode, directory listings with
+// MLSD, file reads with RETR, optionally a byte range via REST, and uploads with STOR.
 // Quirks of ftpsrv handled here:
 //   - MLSD ignores a path argument and lists the current directory, so every
 //     listing changes directory first;
@@ -27,10 +28,15 @@ export class FtpClient {
   #lines = [];        // complete reply lines not yet consumed
   #waiting = null;    // resolver for the next line
   #failure = null;
+  #hint;
 
-  constructor({ timeout = 15000 } = {}) {
+  // hint: what to do on the console when nothing answers.
+  constructor({ timeout = 15000, hint = 'Load ftpsrv on the console.' } = {}) {
     this.#timeout = timeout;
+    this.#hint = hint;
   }
+
+  get connected() { return Boolean(this.#socket) && !this.#failure; }
 
   async connect(host, port) {
     this.#host = host;
@@ -40,7 +46,7 @@ export class FtpClient {
         socket.destroy();
         const code = error.code || '';
         const unreachable = ['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT', 'ECONNRESET'].includes(code) || error.message === 'timeout';
-        reject(new FtpError(code === 'ECONNREFUSED' ? `No FTP server answers on port ${port}. Load ftpsrv on the console.` : `Cannot reach the console's FTP server (${code || error.message})`, { unreachable }));
+        reject(new FtpError(code === 'ECONNREFUSED' ? `No FTP server answers on port ${port}. ${this.#hint}` : `Cannot reach the console's FTP server (${code || error.message})`, { unreachable }));
       };
       socket.setTimeout(this.#timeout, () => fail(new Error('timeout')));
       socket.once('error', fail);
@@ -88,14 +94,14 @@ export class FtpClient {
     }
   }
 
-  #nextLine() {
+  #nextLine(timeout = this.#timeout) {
     if (this.#lines.length) return Promise.resolve(this.#lines.shift());
     if (this.#failure) return Promise.reject(this.#failure);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#waiting = null;
         reject(new FtpError('The console\'s FTP server stopped answering', { unreachable: true }));
-      }, this.#timeout);
+      }, timeout);
       this.#waiting = (line) => {
         clearTimeout(timer);
         if (line === null) reject(this.#failure);
@@ -105,8 +111,8 @@ export class FtpClient {
   }
 
   // Reads one reply, joining multi-line replies ("211-..." up to "211 ...").
-  async #reply() {
-    const first = await this.#nextLine();
+  async #reply(timeout) {
+    const first = await this.#nextLine(timeout);
     const match = /^(\d{3})([ -])(.*)$/.exec(first);
     if (!match) throw new FtpError(`Unexpected FTP reply: ${first.slice(0, 80)}`);
     let text = match[3];
@@ -213,6 +219,64 @@ export class FtpClient {
   read(path, { offset = 0, length } = {}) {
     if (length === 0) return Promise.resolve(Buffer.alloc(0));
     return this.#transfer(`RETR ${path}`, { rest: offset, limit: length ?? MAX_READ });
+  }
+
+  // Answers whether the server is still there.
+  async ping() {
+    const reply = await this.#command('NOOP');
+    return reply.code < 500 || reply.code === 500 || reply.code === 502; // unknown command: alive too
+  }
+
+  // Uploads `source` (an async iterable of Buffers). Resolves once the server
+  // confirms the file. onSent(bytes) counts what left this machine.
+  async store(name, source, { onSent = () => {}, onFinishing = () => {}, stallMs = 120000, finishMs = 600000 } = {}) {
+    const data = await this.#openData();
+    data.setTimeout(stallMs);
+    let broken = null;
+    data.on('error', (error) => { broken ||= error; });
+    data.on('close', () => { broken ||= new Error('the console closed the data connection'); });
+    const settled = () => new Promise((resolve) => {
+      if (broken) return resolve();
+      const done = () => { data.off('drain', done); data.off('close', done); resolve(); };
+      data.on('drain', done);
+      data.on('close', done);
+    });
+    // A refusal can arrive while bytes still flow; it explains the broken connection.
+    const refusal = async () => {
+      const reply = await this.#reply(3000).catch(() => null);
+      return new FtpError(reply && reply.code >= 400 ? `FTP: ${reply.text || reply.code}` : `The upload was interrupted (${broken.message})`, { code: reply?.code || 0, unreachable: !reply });
+    };
+    try {
+      const opening = await this.#command(`STOR ${name}`);
+      if (opening.code >= 400) throw new FtpError(`FTP: ${opening.text}`, { code: opening.code });
+      const report = () => onSent(data.bytesWritten - data.writableLength);
+      for await (const chunk of source) {
+        if (broken || this.#failure) break;
+        if (!data.write(chunk)) await settled();
+        report();
+      }
+      if (!broken && !this.#failure) {
+        await new Promise((resolve) => {
+          data.once('close', resolve);
+          data.end(() => { report(); resolve(); });
+        });
+      }
+      if (broken && data.writableFinished) broken = null; // closed by both sides, as it should
+      if (this.#failure) throw this.#failure;
+      if (broken) throw await refusal();
+      onFinishing();
+      const closing = await this.#reply(finishMs);
+      if (closing.code >= 400) throw new FtpError(`FTP: ${closing.text || closing.code}`, { code: closing.code });
+    } finally {
+      data.destroy();
+    }
+  }
+
+  // Ends at once, without QUIT: DBI leaves its FTP mode when it gets one.
+  drop(reason = 'FTP connection closed') {
+    this.#abort(new FtpError(reason, { unreachable: true }));
+    this.#socket?.destroy();
+    this.#socket = null;
   }
 
   async close() {
