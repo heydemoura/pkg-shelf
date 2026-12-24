@@ -1,6 +1,6 @@
 // Installs to a Switch through DBI (https://github.com/rashevskyv/dbi): its
-// "Run FTP server" mode installs any NSP, NSZ, XCI or XCZ uploaded to port 6000
-// while it is being received. (Port 5000 is plain access to the SD card.)
+// "Run FTP server" mode installs any NSP, NSZ, XCI or XCZ uploaded to it while it
+// is being received. The port is whatever the console was registered with.
 //
 // DBI's FTP server is meant for one session: it leaves FTP mode after a QUIT
 // or when an install session ends. So packages queued together travel over one
@@ -11,8 +11,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { FtpClient } from '../trophies/ftp.js';
 
-export const DBI_INSTALL_PORT = 6000;
-export const DBI_FILES_PORT = 5000;
+export const DBI_PORT = 5000; // the default
 export const OPEN_DBI = 'Open DBI on the Switch and choose "Run FTP server".';
 const LINGER_MS = 3000; // how long a connection waits for the next package
 const RETRY_MS = 4000;

@@ -14,7 +14,8 @@ supported.
    `--switch-keys` or with `PKGSHELF_SWITCH_KEYS`. PKG Shelf comes with no keys,
    never sends yours anywhere and never shows them.
 3. **Consoles > Add console > Nintendo Switch:** open DBI on the console, choose
-   **Run FTP server**, and enter the address it shows. The install port is 6000.
+   **Run FTP server**, and enter the address it shows. The port is 5000 by default; any
+   other port works too.
 
 ## What is read from a package
 
@@ -30,8 +31,8 @@ Shelf reads those packages again when the file changes.
 
 ## How installs work
 
-DBI's FTP server on port 6000 installs whatever is uploaded to it. PKG Shelf
-uploads the package from the server's disk and shows the progress.
+DBI's FTP server installs the packages uploaded to it. PKG Shelf uploads
+the package from the server's disk and shows the progress.
 
 - DBI closes its FTP server when an install session ends. PKG Shelf keeps one
   session open for the whole queue, so queue everything first and open DBI once.

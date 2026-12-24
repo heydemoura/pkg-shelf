@@ -200,8 +200,12 @@ test('the catalogue shows Switch packages with their icon, and keys never leave 
   assert.doesNotMatch(JSON.stringify(settings), /[0-9a-f]{32}/i);
 });
 
-test('a Switch is registered on DBI\'s install port and checked by its greeting', async () => {
-  assert.match((await api('POST', '/api/consoles', { type: 'switch', host: '127.0.0.1', port: 5000 })).body.error, /6000/);
+test('a Switch is registered on any port, 5000 by default, and checked by its greeting', async () => {
+  for (const [port, saved] of [[undefined, 5000], [5000, 5000], [6000, 6000]]) {
+    const entry = await api('POST', '/api/consoles', { type: 'switch', host: '127.0.0.9', port });
+    assert.equal(entry.body.port, saved, entry.body.error);
+    assert.equal((await api('DELETE', `/api/consoles/${entry.body.id}`)).body.error, undefined);
+  }
   const probe = (await api('POST', '/api/consoles/probe', { type: 'switch', host: '127.0.0.1', port: dbi.port })).body;
   assert.equal(probe.online, true);
   const added = (await api('POST', '/api/consoles', { type: 'switch', host: '127.0.0.1', port: dbi.port, name: 'Switch' })).body;

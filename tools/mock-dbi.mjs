@@ -1,4 +1,4 @@
-// A Switch running DBI's "Run FTP server", install port only: anonymous login,
+// A Switch running DBI's "Run FTP server", installs only: anonymous login,
 // passive mode, STOR. It mimics how DBI ends: after QUIT, or when a session
 // that installed something disconnects, it stops listening until open() again
 // ("Run FTP server" chosen once more on the console).

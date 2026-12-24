@@ -1,5 +1,5 @@
 // Minimal FTP client for the servers consoles run: ftpsrv on a PS5 (port 2121,
-// trophies) and DBI on a Switch (port 6000, installs; see switch/dbi.js).
+// trophies) and DBI on a Switch (port 5000, installs; see switch/dbi.js).
 //
 // Only what those need: anonymous login, passive mode, directory listings with
 // MLSD, file reads with RETR, optionally a byte range via REST, and uploads with STOR.
