@@ -64,7 +64,7 @@ async function startConsole(preset, catalogue, options) {
 async function startDbi(speed) {
   const options = { speed, finishMs: 1500, sticky: true };
   try {
-    return await startMockDbi({ ...options, host: PRESETS.switch.host, port: 6000 });
+    return await startMockDbi({ ...options, host: PRESETS.switch.host, port: 5000 });
   } catch (error) {
     if (!['EADDRNOTAVAIL', 'EADDRINUSE', 'EACCES'].includes(error.code)) throw error;
     return startMockDbi(options);

@@ -1,6 +1,6 @@
 {
   "name": "pkg-shelf",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Self-hosted library for PS4, PS5 and Nintendo Switch games with direct install to consoles running PKG Manager or DBI",
   "license": "GPL-3.0-or-later",
   "private": true,

@@ -162,7 +162,7 @@ function ConsoleCard({ entry, isTarget, jobs, onTarget, onEdit, onRemove, onRefr
   );
 }
 
-const DEFAULT_PORT = { playstation: 8844, switch: 6000 };
+const DEFAULT_PORT = { playstation: 8844, switch: 5000 };
 
 function ConsoleForm({ initial, onClose }) {
   const { addConsole, updateConsole, toast, setTargetId, consoles } = useApp();
@@ -272,7 +272,7 @@ function ConsoleForm({ initial, onClose }) {
         </div>}
         <p className="text-xs text-zinc-500 leading-relaxed">
           {handheld
-            ? 'On the Switch, open DBI and choose “Run FTP server”: it shows the address to enter here. DBI installs what arrives on port 6000; port 5000 only copies files to the SD card. DBI closes the server after installing, so open it again for the next games.'
+            ? 'On the Switch, open DBI and choose “Run FTP server”: it shows the address to enter here. The port is 5000 unless you use another one. If DBI closes the server after installing, open it again for the next games.'
             : <>PKG Manager must be running on the console. Its address is shown in the PS5 network settings; the port is 8844 unless you changed it. Trophies are read through the console's FTP server (ftpsrv, port 2121). Uninstalling sends a small payload to its ELF loader (elfldr, port 9021).</>}
         </p>
 

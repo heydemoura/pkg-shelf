@@ -78,7 +78,7 @@ To run PKG Shelf from a checkout instead, see [Quick start](#quick-start).
 - For Nintendo Switch games: a Switch with [DBI](https://github.com/rashevskyv/dbi) and, to
   read titles and icons, your own `prod.keys`. See [docs/switch.md](docs/switch.md).
 - The server and the consoles on the same network. The server opens connections to the
-  console (ports 8844 and 18842 on a PS5, 6000 on a Switch); it never needs one back.
+  console (ports 8844 and 18842 on a PS5, 5000 on a Switch, unless you set others); it never needs one back.
 - For trophies only: [ftpsrv](https://github.com/ps5-payload-dev/ftpsrv) running on the
   console (port 2121 by default; set per console). It is only read from.
 - For uninstalling only: the console's ELF loader ([elfldr](https://github.com/ps5-payload-dev/elfldr),

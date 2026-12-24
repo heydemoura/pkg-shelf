@@ -10,7 +10,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { JsonStore } from '../store.js';
 import { HttpError } from '../http.js';
-import { DBI_FILES_PORT, DBI_INSTALL_PORT, probeDbi } from '../switch/dbi.js';
+import { DBI_PORT, probeDbi } from '../switch/dbi.js';
 import { ConsoleClient, MIN_PKG_MANAGER, versionAtLeast } from './client.js';
 
 // Consoles are polled often while someone has the interface open and rarely
@@ -32,7 +32,7 @@ export const MISFIT = { switch: 'This is a PlayStation package', playstation: 'T
 function validate(input, existing, selfId) {
   const type = input.type === undefined ? 'playstation' : input.type;
   if (type !== 'playstation' && type !== 'switch') throw new HttpError(400, 'Unknown console type');
-  const defaultPort = type === 'switch' ? DBI_INSTALL_PORT : 8844;
+  const defaultPort = type === 'switch' ? DBI_PORT : 8844;
   const host = String(input.host ?? '').trim().replace(/^(https?|ftp):\/\//i, '').replace(/\/.*$/, '');
   let hostname = host;
   let port = input.port === undefined || input.port === '' || input.port === null ? defaultPort : Number(input.port);
@@ -47,7 +47,6 @@ function validate(input, existing, selfId) {
   const looksNumeric = /^[\d.]+$/.test(hostname);
   if (!(net.isIP(hostname) || (validHostname && !looksNumeric))) throw new HttpError(400, `"${hostname}" is not a valid IP address or host name`);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, 'Port must be between 1 and 65535');
-  if (type === 'switch' && port === DBI_FILES_PORT) throw new HttpError(400, `Port ${DBI_FILES_PORT} only copies files to the SD card. DBI installs on port ${DBI_INSTALL_PORT}.`);
   const name = String(input.name ?? '').trim().slice(0, 48) || `${type === 'switch' ? 'Switch' : 'PS5'} (${hostname})`;
   const clash = existing.find((entry) => entry.id !== selfId && entry.host.toLowerCase() === hostname.toLowerCase() && entry.port === port);
   if (clash) throw new HttpError(409, `${clash.name} already uses ${hostname}:${port}`);
