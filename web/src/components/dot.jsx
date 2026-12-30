@@ -114,6 +114,15 @@ export const GLYPHS = {
     'XX...XX',
     '.......',
   ],
+  ps4: [
+    '.......',
+    '.XXXXX.',
+    'XX...XX',
+    'X.XXX.X',
+    'XXXXXXX',
+    'XX...XX',
+    'X.....X',
+  ],
   switch: [
     '.......',
     'X.XXX.X',

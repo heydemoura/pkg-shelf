@@ -108,7 +108,7 @@ export function AppProvider({ children }) {
       const before = seenStates.current.get(job.id);
       if (before && before !== job.state && FINISHED_STATES.has(job.state)) {
         const name = job.title_name || job.filename || 'Package';
-        if (job.state === 'completed') toast(`${name} installed on ${job.console_name}`, 'success');
+        if (job.state === 'completed') toast(job.copy ? `${name} copied to ${job.console_name}` : `${name} installed on ${job.console_name}`, 'success');
         else if (job.state === 'failed') toast(`${name}: ${job.error || 'installation failed'}`, 'error');
       }
       seenStates.current.set(job.id, job.state);

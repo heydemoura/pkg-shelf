@@ -78,6 +78,7 @@ export function decorate(pkg, eligibility) {
     // Switch: PKG Shelf installed this version (or a newer one) itself. It can still be sent again.
     is_current: Boolean(info?.is_current),
     installed_at: info?.installed_at || 0,
+    copied_at: info?.copied_at || 0, // PS4: waiting in the console's package folder
     other_platform: Boolean(info?.other_platform), // the target console can't run it
   };
 }

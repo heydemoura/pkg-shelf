@@ -6,7 +6,7 @@ import { useApp } from '../lib/store.jsx';
 import { useAuth } from '../lib/auth.jsx';
 import { Link, useRouter } from '../lib/router.jsx';
 import { canQueue, disabledLabel, groupTitles, isQueued, PENDING_STATES } from '../lib/titles.js';
-import { PLATFORM_NAME, formatBytes, formatDate, formatVersion, plural, sdkHex, fitsConsole, installerName, isOutdated, isSwitch, tooOldText } from '../lib/format.js';
+import { PLATFORM_NAME, PS4_INSTALL_STEP, formatBytes, formatDate, formatVersion, plural, sdkHex, fitsConsole, installerName, isOutdated, isPs4, isPs5, isSwitch, tooOldText } from '../lib/format.js';
 import { DotLoader, Led, SectionHeading } from '../components/dot.jsx';
 import { Banner, Button, Chip, Cover, DownloadLink, EmptyState, Icon, Modal, PlatformBadge } from '../components/ui.jsx';
 import { consoleTone } from '../components/layout.jsx';
@@ -32,16 +32,22 @@ function useInstallActions() {
   const { target, installs, install } = useApp();
   const online = Boolean(target?.status?.online);
   const busy = target ? installs.some((job) => job.consoleId === target.id && PENDING_STATES.has(job.state)) : false;
-  const verb = busy ? 'Queue' : 'Install';
+  const verb = busy ? 'Queue' : isPs4(target) ? 'Copy' : 'Install';
 
   // What the button for one package should say and whether it can be pressed.
   const describe = (pkg, noun) => {
     if (!target) return { disabled: true, label: 'No Console' };
     if (isQueued(pkg, installs, target.id)) return { disabled: true, label: 'Queued', queued: true };
-    if (!fitsConsole(target, pkg.platform)) return { disabled: true, label: isSwitch(target) ? 'Needs a PlayStation' : 'Needs a Switch' };
+    if (!fitsConsole(target, pkg.platform)) return { disabled: true, label: pkg.platform === 'Switch' ? 'Needs a Switch' : isPs4(target) ? 'Needs a PS5' : 'Needs a PlayStation' };
     // DBI is usually opened after pressing Install: the queue waits for it.
     if (isSwitch(target)) return { disabled: false, label: pkg.is_current ? `${noun === 'Base' ? 'Install' : verb} again` : `${verb} ${noun}` };
     if (!online) return { disabled: true, label: 'Console Offline' };
+    if (isPs4(target)) {
+      if (pkg.is_multipart) return { disabled: true, label: disabledLabel(pkg) };
+      if (pkg.is_current) return { disabled: true, label: 'Installed' };
+      if (pkg.copied_at) return { disabled: true, label: 'Copied', reason: 'Now install it on the PS4' };
+      return { disabled: false, label: `${verb} ${noun}` };
+    }
     if (isOutdated(target)) return { disabled: true, label: 'Update PKG Manager', outdated: true };
     const free = maxFree(target.status.storage, pkg.platform);
     if (free !== null && free < (pkg.total_pkg_size || pkg.file_size)) return { disabled: true, label: 'No Space', reason: `Needs ${formatBytes(pkg.total_pkg_size || pkg.file_size)}, ${formatBytes(free)} free` };
@@ -135,7 +141,7 @@ function UninstallAction({ group }) {
   const { target, uninstalls, uninstall, pendingInstalls } = useApp();
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
-  if (!target || !group.base || !group.isBaseInstalled) return null;
+  if (!isPs5(target) || !group.base || !group.isBaseInstalled) return null;
   const job = uninstalls.find((entry) => entry.consoleId === target.id && entry.title_id === group.title_id);
   const running = job?.state === 'running';
   const online = Boolean(target.status?.online);
@@ -186,7 +192,7 @@ function ConsoleHint({ group }) {
   if (!fitsConsole(target, group.platform)) {
     const others = consoles.filter((entry) => fitsConsole(entry, group.platform));
     const other = others.find((entry) => entry.status?.online) || others[0];
-    const needed = group.platform === 'Switch' ? 'Nintendo Switch' : 'PlayStation';
+    const needed = group.platform === 'Switch' ? 'Nintendo Switch' : isPs4(target) ? 'PS5' : 'PlayStation';
     return (
       <Banner
         tone="blue"
@@ -201,6 +207,10 @@ function ConsoleHint({ group }) {
   }
   if (isSwitch(target) && target.status?.state === 'offline') {
     return <Banner tone="amber"><strong className="font-semibold">DBI is not open on {target.name}.</strong> Choose “Run FTP server” in DBI. You can queue games now: they wait up to 10 minutes for it.</Banner>;
+  }
+  const waiting = group.items.filter((pkg) => pkg.copied_at && !pkg.is_current).length;
+  if (isPs4(target) && waiting) {
+    return <Banner tone="blue" icon="info"><strong className="font-semibold">{plural(waiting, 'package')} copied to {target.name}.</strong> To install, {PS4_INSTALL_STEP}. Then delete the copy from /data/pkg to free the space.</Banner>;
   }
   return null;
 }

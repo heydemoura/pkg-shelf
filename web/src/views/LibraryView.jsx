@@ -46,7 +46,7 @@ function GameCard({ group, job, eager }) {
         {job ? (
           <span className="absolute top-2 left-2 z-20 pl-1.5 pr-2 py-0.5 rounded bg-blue-600/95 text-[10px] font-bold text-white border border-blue-300/40 flex items-center gap-1.5">
             <Led tone="#ffffff" pulse />
-            {installing ? (job.state === 'installing' ? <><span className="hidden sm:inline">INSTALLING</span>{percent}%</> : 'PREPARING') : 'QUEUED'}
+            {installing ? (job.state === 'installing' ? <><span className="hidden sm:inline">{job.copy ? 'COPYING' : 'INSTALLING'}</span>{percent}%</> : 'PREPARING') : 'QUEUED'}
           </span>
         ) : group.isBaseInstalled ? (
           <span className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-emerald-600/90 text-[10px] font-bold text-white border border-emerald-400/30">INSTALLED</span>
@@ -216,7 +216,7 @@ export default function LibraryView() {
 
       {!guest && !consoles.length && library.packages.length > 0 && (
         <Banner tone="blue" icon="info" action={<Link to="/consoles?add=1" className="ps5-focus-item shrink-0 px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold text-center">Add console</Link>}>
-          Register a PS5 running PKG Manager or a Switch running DBI to install packages from here.
+          Register a PS5 running PKG Manager, a PS4 running GoldHEN or a Switch running DBI to install packages from here.
         </Banner>
       )}
       {isOutdated(target) && library.packages.length > 0 && (

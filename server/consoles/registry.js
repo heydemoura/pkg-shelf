@@ -1,9 +1,10 @@
 // Registered consoles: persistence, reachability polling and a per-console cache
 // of install eligibility (what PKG Manager answers on /api/upload/check).
 //
-// `type` is 'playstation' (PKG Manager) or 'switch' (DBI's FTP server). DBI only
-// takes files: it reports neither storage nor installed games, so for a Switch
-// PKG Shelf remembers what it installed itself.
+// `type` is 'playstation' (a PS5 with PKG Manager), 'ps4' (GoldHEN's FTP server)
+// or 'switch' (DBI's FTP server). DBI only takes files: it reports neither
+// storage nor installed games, so for a Switch PKG Shelf remembers what it
+// installed itself. On a PS4 it looks for the installed files over FTP.
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import net from 'node:net';
@@ -11,13 +12,14 @@ import path from 'node:path';
 import { JsonStore } from '../store.js';
 import { HttpError } from '../http.js';
 import { DBI_PORT, probeDbi } from '../switch/dbi.js';
+import { PS4_FTP_PORT, installedPaths, lookUp, probePs4 } from '../ps4/goldhen.js';
 import { ConsoleClient, MIN_PKG_MANAGER, versionAtLeast } from './client.js';
 
 // Consoles are polled often while someone has the interface open and rarely
 // otherwise, so an idle server leaves them alone.
 const POLL_WATCHED_MS = 12000;
 const POLL_IDLE_MS = 90000;
-const SWITCH_POLL_MS = 30000; // each check is a connection DBI has to answer
+const FTP_POLL_MS = 30000; // each check of a Switch or PS4 is a connection its FTP server has to answer
 const ELIGIBILITY_TTL_MS = 5 * 60000;
 const CHECK_CONCURRENCY = 3;
 const CHECK_BACKOFF_MS = 10000; // after a check could not reach the console
@@ -25,14 +27,19 @@ const ACTIVE_STATES = new Set(['checking', 'preparing', 'installing', 'canceling
 const PENDING_STATES = new Set(['queued', 'checking', 'preparing', 'installing', 'canceling', 'blocked']);
 
 export const isSwitch = (entry) => entry?.type === 'switch';
-// Whether a package can go to a console at all.
-export const fits = (entry, pkg) => isSwitch(entry) === (pkg.platform === 'Switch');
-export const MISFIT = { switch: 'This is a PlayStation package', playstation: 'This is a Nintendo Switch package' };
+export const isPs4 = (entry) => entry?.type === 'ps4';
+// A PS5 running PKG Manager, the only kind with an API of its own.
+export const isPs5 = (entry) => !isSwitch(entry) && !isPs4(entry);
+// Whether a package can go to a console at all. A PS5 takes PS4 packages too.
+export const fits = (entry, pkg) => (isPs4(entry) ? pkg.platform === 'PS4' : isSwitch(entry) === (pkg.platform === 'Switch'));
+export const MISFIT = { switch: 'This is a PlayStation package', playstation: 'This is a Nintendo Switch package', ps4: 'A PS4 takes PS4 packages only' };
+const DEFAULT_PORT = { playstation: 8844, ps4: PS4_FTP_PORT, switch: DBI_PORT };
+const DEFAULT_NAME = { playstation: 'PS5', ps4: 'PS4', switch: 'Switch' };
 
 function validate(input, existing, selfId) {
   const type = input.type === undefined ? 'playstation' : input.type;
-  if (type !== 'playstation' && type !== 'switch') throw new HttpError(400, 'Unknown console type');
-  const defaultPort = type === 'switch' ? DBI_PORT : 8844;
+  if (!Object.hasOwn(DEFAULT_PORT, type)) throw new HttpError(400, 'Unknown console type');
+  const defaultPort = DEFAULT_PORT[type];
   const host = String(input.host ?? '').trim().replace(/^(https?|ftp):\/\//i, '').replace(/\/.*$/, '');
   let hostname = host;
   let port = input.port === undefined || input.port === '' || input.port === null ? defaultPort : Number(input.port);
@@ -47,10 +54,10 @@ function validate(input, existing, selfId) {
   const looksNumeric = /^[\d.]+$/.test(hostname);
   if (!(net.isIP(hostname) || (validHostname && !looksNumeric))) throw new HttpError(400, `"${hostname}" is not a valid IP address or host name`);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, 'Port must be between 1 and 65535');
-  const name = String(input.name ?? '').trim().slice(0, 48) || `${type === 'switch' ? 'Switch' : 'PS5'} (${hostname})`;
+  const name = String(input.name ?? '').trim().slice(0, 48) || `${DEFAULT_NAME[type]} (${hostname})`;
   const clash = existing.find((entry) => entry.id !== selfId && entry.host.toLowerCase() === hostname.toLowerCase() && entry.port === port);
   if (clash) throw new HttpError(409, `${clash.name} already uses ${hostname}:${port}`);
-  if (type === 'switch') return { type, name, host: hostname, port };
+  if (type !== 'playstation') return { type, name, host: hostname, port };
   // The console's FTP server (ftpsrv) is used to read trophy data.
   const ftpPort = input.ftpPort === undefined || input.ftpPort === '' || input.ftpPort === null ? 2121 : Number(input.ftpPort);
   if (!Number.isInteger(ftpPort) || ftpPort < 1 || ftpPort > 65535) throw new HttpError(400, 'FTP port must be between 1 and 65535');
@@ -102,7 +109,7 @@ export class ConsoleRegistry extends EventEmitter {
 
   async #poll() {
     clearTimeout(this.#timer);
-    const due = this.#store.data.consoles.filter((entry) => !isSwitch(entry) || Date.now() - (this.#status.get(entry.id)?.checkedAt || 0) >= SWITCH_POLL_MS);
+    const due = this.#store.data.consoles.filter((entry) => isPs5(entry) || Date.now() - (this.#status.get(entry.id)?.checkedAt || 0) >= FTP_POLL_MS);
     await Promise.allSettled(due.map((entry) => this.refresh(entry.id)));
     if (this.#stopped) return;
     clearTimeout(this.#timer);
@@ -135,9 +142,30 @@ export class ConsoleRegistry extends EventEmitter {
   client(id) { return new ConsoleClient(this.#entry(id)); }
 
   #view(entry) {
-    const { installed, ...visible } = entry;
-    const scheme = isSwitch(entry) ? 'ftp' : 'http';
+    const { installed, copied, ...visible } = entry;
+    const scheme = isPs5(entry) ? 'http' : 'ftp';
     return { type: 'playstation', ...visible, url: `${scheme}://${entry.host}:${entry.port}`, status: this.#status.get(entry.id) || { state: 'unknown', online: false, checkedAt: 0 } };
+  }
+
+  // Adding or moving a PS4 needs an answer from it: nothing else is accepted.
+  async #requirePs4({ host, port }) {
+    const answer = await probePs4(host, port);
+    if (!answer.online) throw new HttpError(409, answer.wrongConsole ? answer.error : `A PS4 has to answer before it can be saved. ${answer.error}`);
+  }
+
+  async add(input) {
+    const fields = validate(input, this.#store.data.consoles);
+    if (isPs4(fields)) await this.#requirePs4(fields);
+    return this.create(input);
+  }
+
+  async change(id, input) {
+    const entry = this.#entry(id);
+    if (isPs4(entry)) {
+      const fields = validate({ ...entry, ...input, type: 'ps4' }, this.#store.data.consoles, id);
+      if (fields.host !== entry.host || fields.port !== entry.port) await this.#requirePs4(fields);
+    }
+    return this.update(id, input);
   }
 
   create(input) {
@@ -159,6 +187,8 @@ export class ConsoleRegistry extends EventEmitter {
     Object.assign(entry, fields);
     this.#store.touch();
     if (moved) {
+      delete entry.copied;
+      this.#sweeps.delete(id);
       this.#status.delete(id);
       this.#eligibility.delete(id);
     }
@@ -173,6 +203,7 @@ export class ConsoleRegistry extends EventEmitter {
     this.#store.touch();
     this.#status.delete(id);
     this.#eligibility.delete(id);
+    this.#sweeps.delete(id);
     this.emit('change');
   }
 
@@ -180,6 +211,7 @@ export class ConsoleRegistry extends EventEmitter {
   async probe(input) {
     const { type, host, port } = validate({ ...input, name: 'probe' }, []);
     if (type === 'switch') return { type, host, port, ...await probeDbi(host, port) };
+    if (type === 'ps4') return { type, host, port, ...await probePs4(host, port) };
     const client = new ConsoleClient({ host, port });
     try {
       const version = await client.version();
@@ -192,7 +224,7 @@ export class ConsoleRegistry extends EventEmitter {
 
   async refresh(id) {
     if (!this.has(id)) return null;
-    if (isSwitch(this.#entry(id))) return this.#refreshSwitch(id);
+    if (!isPs5(this.#entry(id))) return this.#refreshFtp(id);
     const client = this.client(id);
     const previous = this.#status.get(id);
     let status;
@@ -215,14 +247,19 @@ export class ConsoleRegistry extends EventEmitter {
     return status;
   }
 
-  // Set by the app: true while an install holds the connection to a Switch.
+  // Set by the app: true while files are on their way to a Switch or PS4.
   inUse = () => false;
 
-  async #refreshSwitch(id) {
-    const { host, port } = this.#entry(id);
+  async #refreshFtp(id) {
+    const entry = this.#entry(id);
+    const { host, port } = entry;
     const previous = this.#status.get(id);
-    const answer = this.inUse(id) ? { online: true } : await probeDbi(host, port);
-    if (!this.has(id)) return null;
+    // A PS4 is identified again whenever it comes back: its address may have
+    // passed to another console.
+    const answer = this.inUse(id) ? { online: true }
+      : isPs4(entry) ? await probePs4(host, port, { verified: Boolean(previous?.online) })
+      : await probeDbi(host, port);
+    if (!this.has(id) || entry.host !== host || entry.port !== port) return null;
     const now = Date.now();
     const status = {
       state: answer.online ? 'online' : 'offline', online: answer.online, version: '', supported: true, storage: null,
@@ -230,7 +267,95 @@ export class ConsoleRegistry extends EventEmitter {
     };
     this.#status.set(id, status);
     if (previous?.online !== status.online || previous?.error !== status.error) this.emit('change');
+    if (isPs4(entry) && status.online) {
+      if (!previous?.online) void this.#sweep(id);
+      else if (this.#watched) this.#sweepIfStale(id);
+    }
     return status;
+  }
+
+  // ---- what is on a PS4 ---------------------------------------------------------
+  #sweeps = new Map(); // id -> { sizes: Map path -> bytes, asked: Set of paths, at, revision, running, again }
+
+  #sweepIfStale(id) {
+    const sweep = this.#sweeps.get(id);
+    if (sweep?.running) return;
+    if (sweep && Date.now() - sweep.at < ELIGIBILITY_TTL_MS && this.#ps4Paths(id).isSubsetOf(sweep.asked)) return;
+    void this.#sweep(id);
+  }
+
+  #ps4Paths(id) {
+    const entry = this.#entry(id);
+    const paths = new Set(Object.values(entry.copied || {}).map((item) => item.file));
+    for (const pkg of this.#library.all()) if (fits(entry, pkg)) for (const file of installedPaths(pkg)) paths.add(file);
+    return paths;
+  }
+
+  // Looks for the files of installed games, and for the copies waiting to be installed.
+  async #sweep(id) {
+    if (this.#stopped || !this.isOnline(id) || this.inUse(id)) return;
+    let sweep = this.#sweeps.get(id);
+    if (!sweep) this.#sweeps.set(id, sweep = { sizes: new Map(), asked: new Set(), at: 0, revision: 0, running: false, again: false });
+    if (sweep.running) {
+      sweep.again = true;
+      return;
+    }
+    sweep.running = true;
+    const entry = this.#entry(id);
+    const asked = this.#ps4Paths(id);
+    try {
+      const sizes = await lookUp(entry.host, entry.port, asked);
+      if (this.#sweeps.get(id) !== sweep) return;
+      Object.assign(sweep, { sizes, asked });
+      for (const [key, item] of Object.entries(entry.copied || {})) {
+        if (!asked.has(item.file) || sizes.has(item.file)) continue;
+        delete entry.copied[key];
+        this.#store.touch();
+      }
+    } catch {
+      // Keep what we know; tried again when this has gone stale.
+    } finally {
+      Object.assign(sweep, { running: false, at: Date.now(), revision: sweep.revision + 1 });
+      if (this.#sweeps.get(id) === sweep) {
+        this.#scheduleEligibilityEvent(id);
+        if (sweep.again) {
+          sweep.again = false;
+          void this.#sweep(id);
+        }
+      }
+    }
+  }
+
+  markCopied(id, pkg, file) {
+    if (!this.has(id)) return;
+    const entry = this.#entry(id);
+    entry.copied ||= {};
+    entry.copied[checkKey(pkg)] = { file, at: Date.now() };
+    this.#store.touch();
+    this.#scheduleEligibilityEvent(id);
+  }
+
+  #ps4Eligibility(entry) {
+    if (this.isOnline(entry.id)) this.#sweepIfStale(entry.id);
+    const sweep = this.#sweeps.get(entry.id);
+    const items = {};
+    for (const pkg of this.#library.all()) {
+      if (!fits(entry, pkg)) {
+        items[pkg.id] = misfit(entry);
+        continue;
+      }
+      const paths = installedPaths(pkg);
+      if (!sweep || !paths.every((file) => sweep.asked.has(file))) continue; // not looked at yet
+      const sizes = paths.filter((file) => sweep.sizes.has(file)).map((file) => sweep.sizes.get(file));
+      // The console keeps the package it installed. An update of another size
+      // is another version, and which one can't be told.
+      const same = sizes.includes(pkg.file_size);
+      items[pkg.id] = {
+        can_install: true, install_disabled_reason: '', is_installed: sizes.length > 0, installed_version: same ? pkg.app_version || '' : '',
+        is_current: same || (sizes.length > 0 && pkg.pkg_type !== 'update'), copied_at: entry.copied?.[checkKey(pkg)]?.at || 0,
+      };
+    }
+    return { consoleId: entry.id, online: this.isOnline(entry.id), supported: true, refreshing: Boolean(sweep?.running), revision: sweep?.revision || 0, updatedAt: sweep?.at || 0, items };
   }
 
   // ---- what PKG Shelf installed on a Switch -----------------------------------
@@ -289,6 +414,7 @@ export class ConsoleRegistry extends EventEmitter {
   eligibility(id) {
     const entry = this.#entry(id);
     if (isSwitch(entry)) return this.#switchEligibility(entry);
+    if (isPs4(entry)) return this.#ps4Eligibility(entry);
     const bucket = this.#bucket(id);
     this.#syncEligibility(id);
     return {
@@ -304,7 +430,7 @@ export class ConsoleRegistry extends EventEmitter {
 
   // Queues checks for packages that are new, changed or stale.
   #syncEligibility(id, { force = false, titleId = null, refreshStale = true } = {}) {
-    if (!this.has(id) || isSwitch(this.#entry(id))) return;
+    if (!this.has(id) || !isPs5(this.#entry(id))) return;
     const bucket = this.#bucket(id);
     const now = Date.now();
     const known = new Set();
@@ -324,7 +450,7 @@ export class ConsoleRegistry extends EventEmitter {
   }
 
   refreshEligibility(id, options = {}) {
-    this.#entry(id);
+    if (isPs4(this.#entry(id))) void this.#sweep(id);
     this.#syncEligibility(id, { force: !options.titleId, titleId: options.titleId || null });
   }
 
@@ -402,7 +528,7 @@ export class ConsoleRegistry extends EventEmitter {
 }
 
 function misfit(entry) {
-  return { can_install: false, install_disabled_reason: isSwitch(entry) ? MISFIT.switch : MISFIT.playstation, is_installed: false, installed_version: '', other_platform: true };
+  return { can_install: false, install_disabled_reason: MISFIT[entry?.type || 'playstation'], is_installed: false, installed_version: '', other_platform: true };
 }
 
 export function checkDetails(pkg) {

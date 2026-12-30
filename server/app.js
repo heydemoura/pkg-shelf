@@ -121,7 +121,7 @@ export async function createApp(config, overrides = {}) {
   const hltb = new HltbService({ dataDir: config.dataDir, library, settings, client: config.hltbUrl ? new HltbClient({ baseUrl: config.hltbUrl, userAgent: `PKG-Shelf/${config.version}` }) : null, ...overrides.hltb });
   // Installs queued while a console uninstalls a game wait for it to finish.
   installs.hold = (consoleId) => uninstaller.running(consoleId);
-  // A Switch that is receiving a game is not disturbed by status checks.
+  // A Switch or PS4 that is receiving a game is not disturbed by status checks.
   consoles.inUse = (consoleId) => installs.connected(consoleId);
   const hub = new EventHub({ allow: (role, event) => role !== 'guest' || GUEST_EVENTS.has(event) });
   const auth = new Auth({ dataDir: config.dataDir, trustProxy: config.trustProxy || [], ...overrides.auth });
@@ -258,9 +258,9 @@ export async function createApp(config, overrides = {}) {
 
   // ---- consoles ------------------------------------------------------------
   router.get('/api/consoles', () => consoles.list());
-  router.post('/api/consoles', ({ body }) => consoles.create(body));
+  router.post('/api/consoles', ({ body }) => consoles.add(body));
   router.post('/api/consoles/probe', ({ body }) => consoles.probe(body));
-  router.put('/api/consoles/:id', ({ params, body }) => consoles.update(params.id, body));
+  router.put('/api/consoles/:id', ({ params, body }) => consoles.change(params.id, body));
   router.delete('/api/consoles/:id', ({ params }) => {
     consoles.remove(params.id);
     return { ok: true };
