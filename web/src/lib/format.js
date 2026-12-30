@@ -69,6 +69,10 @@ export const tooOldText = (version) => `PKG Manager${version ? ` v${String(versi
 // What a console runs to take installs, and the platforms it takes.
 export const isSwitch = (console_) => console_?.type === 'switch';
 export const PLATFORM_NAME = { PS5: 'PS5', PS4: 'PS4', Switch: 'Nintendo Switch' };
-export const installerName = (console_) => (isSwitch(console_) ? 'DBI' : 'PKG Manager');
-export const fitsConsole = (console_, platform) => isSwitch(console_) === (platform === 'Switch');
+export const isPs4 = (console_) => console_?.type === 'ps4';
+export const isPs5 = (console_) => Boolean(console_) && !isSwitch(console_) && !isPs4(console_);
+export const installerName = (console_) => (isSwitch(console_) ? 'DBI' : isPs4(console_) ? "GoldHEN's FTP server" : 'PKG Manager');
+export const fitsConsole = (console_, platform) => (isPs4(console_) ? platform === 'PS4' : isSwitch(console_) === (platform === 'Switch'));
+// Where packages copied to a PS4 are installed from.
+export const PS4_INSTALL_STEP = 'open Package Installer in GoldHEN > Debug Settings, with its source set to HDD or All';
 export const isOutdated = (console_) => Boolean(console_?.status?.online && console_.status.supported === false);

@@ -13,6 +13,8 @@ For PS4 and PS5, PKG Shelf is built on [PKG Manager](https://github.com/itsPLK/p
   extra storage for a staging copy.
 - **Nintendo Switch** support is PKG Shelf's own: it reads the metadata inside the packages
   and installs through DBI's FTP server. See [docs/switch.md](docs/switch.md).
+- **PS4 consoles** get their packages over FTP, to install on the console. See
+  [docs/ps4.md](docs/ps4.md).
 - **The interface** follows PKG Manager's design, with a dot-matrix layer on top.
 
 | | |
@@ -42,6 +44,9 @@ Every page and state is in [docs/screenshots](docs/screenshots).
 - Nintendo Switch games sit on the same shelf, with title, publisher, icon, version and
   required system read from the package, and install to a Switch running DBI. See
   [docs/switch.md](docs/switch.md).
+- PS4 consoles: PS4 packages are copied to a PS4 running GoldHEN over FTP (port 2121), with
+  the same queue and progress, and installed badges read from the console. See
+  [docs/ps4.md](docs/ps4.md).
 - Trophy collection (PS5): every console user's PS5 trophy lists and progress, read from the
   console's own trophy files over FTP and kept on the server. Syncs on its own every 15
   minutes by default, when a console comes online and when you open a trophy page. See
@@ -74,11 +79,12 @@ To run PKG Shelf from a checkout instead, see [Quick start](#quick-start).
   checkout (the desktop apps and the Docker image bring their own). No
   database, no native modules.
 - A PS5 running PKG Manager 1.5 or newer. PS4 packages install on a PS5 through PKG Manager
-  as well; the PS4 console itself is not supported by PKG Manager.
+  as well.
+- For a PS4: GoldHEN 2.3 or newer with its FTP server on. See [docs/ps4.md](docs/ps4.md).
 - For Nintendo Switch games: a Switch with [DBI](https://github.com/rashevskyv/dbi) and, to
   read titles and icons, your own `prod.keys`. See [docs/switch.md](docs/switch.md).
 - The server and the consoles on the same network. The server opens connections to the
-  console (ports 8844 and 18842 on a PS5, 5000 on a Switch, unless you set others); it never needs one back.
+  console (ports 8844 and 18842 on a PS5, 2121 on a PS4, 5000 on a Switch, unless you set others); it never needs one back.
 - For trophies only: [ftpsrv](https://github.com/ps5-payload-dev/ftpsrv) running on the
   console (port 2121 by default; set per console). It is only read from.
 - For uninstalling only: the console's ELF loader ([elfldr](https://github.com/ps5-payload-dev/elfldr),
@@ -96,7 +102,8 @@ npm start -- --library /path/to/your/pkgs
 Open `http://<server>:8833`. Then:
 
 1. **Settings**: add more library folders if you need to. Sub-folders are scanned.
-2. **Consoles**: start PKG Manager on the PS5, or *Run FTP server* in DBI on the Switch, choose
+2. **Consoles**: start PKG Manager on the PS5, the FTP server in GoldHEN on the PS4, or
+   *Run FTP server* in DBI on the Switch, choose
    *Add console* and enter its IP address.
 3. **Library**: open a title and press *Install*.
 
@@ -217,8 +224,8 @@ proxy adds).
 
 ## How installs work
 
-This is about PS4 and PS5 packages; for a Switch, see
-[docs/switch.md](docs/switch.md#how-installs-work).
+This is about a PS5; for a PS4, see [docs/ps4.md](docs/ps4.md#how-installs-work), and for a
+Switch, [docs/switch.md](docs/switch.md#how-installs-work).
 
 PKG Shelf does what PKG Manager's own web page does when you drop a file on *Direct
 Install*, except that the file comes from the server's disk:
@@ -278,6 +285,8 @@ npm test
 - One install at a time per console. That is how the console's installer works.
 - A Switch reports neither its free space nor its installed games to PKG Shelf, and has no
   trophies. See [docs/switch.md](docs/switch.md#limits).
+- A PS4 doesn't report its free space either, and packages copied to it are installed on the
+  console. See [docs/ps4.md](docs/ps4.md#limits).
 - PS4 trophies can't be read: the console keeps them in an encrypted image. PS4 games are
   matched to their trophy sets, but their lists and progress need code on the console.
 - HowLongToBeat has no public API. PKG Shelf uses the one its website uses, which can change
@@ -304,6 +313,7 @@ How the desktop apps and the Docker image are built and released: [docs/install.
   tests prove that packages arrive intact.
 - `tools/mock-dbi.mjs` simulates DBI's FTP install server, and `tools/lib/switch-package.mjs`
   writes fictional Switch packages encrypted with made-up keys.
+- `tools/mock-ps4.mjs` simulates a PS4's FTP server, and the ones that must be refused.
 - `tools/make-fixtures.mjs` writes fictional packages that the real parser accepts. They
   are sparse by default, so a "41 GB" game takes a few hundred KiB on disk.
 - `test/upstream-compat.test.mjs` goes one step further: it compiles the console-side

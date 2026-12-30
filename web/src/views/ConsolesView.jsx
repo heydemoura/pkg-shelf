@@ -1,10 +1,10 @@
-// Registered consoles: a PS5 running PKG Manager or a Switch running DBI. Add by
+// Registered consoles: a PS5 running PKG Manager, a PS4 running GoldHEN or a Switch running DBI. Add by
 // IP address, see whether it answers and how much room is left, pick the target.
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { useRouter } from '../lib/router.jsx';
 import { api } from '../lib/api.js';
-import { formatBytes, isSwitch, timeAgo, tooOldText } from '../lib/format.js';
+import { PS4_INSTALL_STEP, formatBytes, isPs4, isPs5, isSwitch, timeAgo, tooOldText } from '../lib/format.js';
 import { DotGlyph, DotLoader, DotMeter, Led } from '../components/dot.jsx';
 import { Banner, Button, Chip, EmptyState, Field, Icon, IconButton, Modal, inputClass } from '../components/ui.jsx';
 import { SyncButton } from '../components/trophies.jsx';
@@ -61,6 +61,8 @@ function ConsoleCard({ entry, isTarget, jobs, onTarget, onEdit, onRemove, onRefr
   const unknown = status.state === 'unknown';
   const online = Boolean(status.online);
   const handheld = isSwitch(entry);
+  const ps4 = isPs4(entry);
+  const ps5 = isPs5(entry); // the only one with PKG Manager's storage report and trophies
   const mine = jobs.find((job) => job.consoleId === entry.id && job.state !== 'queued');
   const queued = jobs.filter((job) => job.consoleId === entry.id && job.state === 'queued').length;
   const activity = status.activity;
@@ -87,7 +89,7 @@ function ConsoleCard({ entry, isTarget, jobs, onTarget, onEdit, onRemove, onRefr
     activityText = `${mine.title_name} waits: ${mine.prompt}`;
     activityTone = 'busy';
   } else if (working) {
-    activityText = mine.state === 'installing' ? `Installing ${mine.title_name} · ${Math.floor(mine.progress || 0)}%`
+    activityText = mine.state === 'installing' ? `${mine.copy ? 'Copying' : 'Installing'} ${mine.title_name} · ${Math.floor(mine.progress || 0)}%`
       : mine.state === 'canceling' ? `Canceling ${mine.title_name}` : `Preparing ${mine.title_name}`;
     activityTone = 'accent';
   } else if (activity) {
@@ -103,7 +105,7 @@ function ConsoleCard({ entry, isTarget, jobs, onTarget, onEdit, onRemove, onRefr
     <article className={`rounded border p-5 sm:p-6 flex flex-col gap-5 ${isTarget ? 'bg-ps-card border-[#0095ff]/50' : 'bg-ps-card border-white/10'} ${!online && !unknown ? 'opacity-90' : ''}`}>
       <div className="flex items-start gap-4">
         <div className={`w-14 h-14 rounded border flex items-center justify-center shrink-0 ${online ? 'bg-[#0095ff]/10 border-[#0095ff]/30 text-[#0095ff]' : 'bg-white/5 border-white/10 text-zinc-600'}`}>
-          <DotGlyph name={handheld ? 'switch' : 'consoles'} cell={5} glow={online} />
+          <DotGlyph name={handheld ? 'switch' : ps4 ? 'ps4' : 'consoles'} cell={5} glow={online} />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -112,7 +114,7 @@ function ConsoleCard({ entry, isTarget, jobs, onTarget, onEdit, onRemove, onRefr
           </div>
           <p className="font-mono text-xs text-zinc-400 mt-0.5">
             <span className="whitespace-nowrap">{entry.host}:{entry.port}</span>
-            {handheld ? <span className="text-zinc-500 whitespace-nowrap"> · DBI FTP</span> : null}
+            {!ps5 ? <span className="text-zinc-500 whitespace-nowrap"> · {ps4 ? 'PS4 FTP' : 'DBI FTP'}</span> : null}
             {status.version ? <span className="text-zinc-500 whitespace-nowrap"> · PKG Manager v{status.version}</span> : null}
           </p>
         </div>
@@ -122,7 +124,13 @@ function ConsoleCard({ entry, isTarget, jobs, onTarget, onEdit, onRemove, onRefr
         </div>
       </div>
 
-      {handheld ? (
+      {ps4 ? (
+        <p className="text-xs text-zinc-400 leading-relaxed">
+          {online ? <>Packages are copied to <span className="font-mono text-zinc-300">/data/pkg</span>. To install them, {PS4_INSTALL_STEP}. </>
+            : 'Turn on the PS4 and its FTP server: GoldHEN > Server Settings. '}
+          The PS4 doesn't report free space over FTP, so check there is room on the console.
+        </p>
+      ) : handheld ? (
         <p className="text-xs text-zinc-400 leading-relaxed">
           {online ? 'Ready for games. ' : 'Open DBI on the Switch and choose “Run FTP server”. Games you queue before that wait for it. '}
           DBI doesn't report storage or installed games, so check there is room on the console.
@@ -137,20 +145,20 @@ function ConsoleCard({ entry, isTarget, jobs, onTarget, onEdit, onRemove, onRefr
 
       <div className="flex items-center gap-2.5 text-xs border-t border-dotted border-white/10 pt-4 min-w-0">
         <Led tone={activityTone} pulse={activityTone === 'accent' || activityTone === 'busy'} />
-        <span className={`${handheld && activityTone === 'error' ? '' : 'truncate'} ${activityTone === 'error' ? 'text-rose-300' : online && status.supported === false ? 'text-amber-300' : 'text-zinc-300'}`}>{activityText}</span>
+        <span className={`${!ps5 && activityTone === 'error' ? '' : 'truncate'} ${activityTone === 'error' ? 'text-rose-300' : online && status.supported === false ? 'text-amber-300' : 'text-zinc-300'}`}>{activityText}</span>
         {queuedCount > 0 && <span className="font-mono text-zinc-500 whitespace-nowrap">{working ? '+' : ''}{queuedCount} {working ? 'queued' : 'waiting'}</span>}
         {!online && !unknown && status.lastSeenAt ? <span className="font-mono text-zinc-600 whitespace-nowrap ml-auto">seen {timeAgo(status.lastSeenAt)}</span> : null}
       </div>
-      {!handheld && <TrophyRow consoleId={entry.id} />}
+      {ps5 && <TrophyRow consoleId={entry.id} />}
 
       <div className="flex flex-wrap items-center gap-2">
         {!isTarget && <Button size="sm" tone="primary" icon="target" onClick={() => onTarget(entry.id)}>Set as target</Button>}
-        {!handheld && <SyncButton consoleId={entry.id} />}
+        {ps5 && <SyncButton consoleId={entry.id} />}
         <Button size="sm" onClick={refresh} busy={refreshing}>
           <Icon name="refresh" className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           {online ? 'Refresh' : 'Retry'}
         </Button>
-        {!handheld && <a href={entry.url} target="_blank" rel="noopener noreferrer" className="ps5-focus-item rounded font-semibold inline-flex items-center gap-2 px-3 py-1.5 text-xs bg-white/10 hover:bg-white/15 border border-white/10 text-zinc-100">
+        {ps5 && <a href={entry.url} target="_blank" rel="noopener noreferrer" className="ps5-focus-item rounded font-semibold inline-flex items-center gap-2 px-3 py-1.5 text-xs bg-white/10 hover:bg-white/15 border border-white/10 text-zinc-100">
           <Icon name="external" className="w-3.5 h-3.5" />
           PKG Manager
         </a>}
@@ -162,13 +170,16 @@ function ConsoleCard({ entry, isTarget, jobs, onTarget, onEdit, onRemove, onRefr
   );
 }
 
-const DEFAULT_PORT = { playstation: 8844, switch: 5000 };
+const DEFAULT_PORT = { playstation: 8844, ps4: 2121, switch: 5000 };
+const TYPES = [['playstation', 'consoles', 'PlayStation 5', 'PKG Manager'], ['ps4', 'ps4', 'PlayStation 4', 'GoldHEN FTP'], ['switch', 'switch', 'Nintendo Switch', 'DBI FTP server']];
+const PLACEHOLDER = { playstation: 'PS5 · Living Room', ps4: 'PS4 · Living Room', switch: 'Switch · Living Room' };
 
 function ConsoleForm({ initial, onClose }) {
   const { addConsole, updateConsole, toast, setTargetId, consoles } = useApp();
   const editing = Boolean(initial?.id);
   const [type, setType] = useState(initial?.type || 'playstation');
-  const handheld = type === 'switch';
+  const ps5 = type === 'playstation';
+  const ps4 = type === 'ps4';
   const [name, setName] = useState(initial?.name || '');
   const [host, setHost] = useState(initial?.host || '');
   const [port, setPort] = useState(String(initial?.port || DEFAULT_PORT[type]));
@@ -186,7 +197,7 @@ function ConsoleForm({ initial, onClose }) {
   };
   const fields = () => ({
     type, name: name.trim(), host: host.trim(), port: Number(port) || DEFAULT_PORT[type],
-    ...(handheld ? {} : { ftpPort: Number(ftpPort) || 2121, loaderPort: Number(loaderPort) || 9021 }),
+    ...(!ps5 ? {} : { ftpPort: Number(ftpPort) || 2121, loaderPort: Number(loaderPort) || 9021 }),
   });
 
   const test = async () => {
@@ -232,15 +243,15 @@ function ConsoleForm({ initial, onClose }) {
     >
       <form onSubmit={save} className="space-y-4">
         {!editing && (
-          <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Console type">
-            {[['playstation', 'consoles', 'PlayStation 5', 'PKG Manager'], ['switch', 'switch', 'Nintendo Switch', 'DBI FTP server']].map(([value, glyph, label, app]) => (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5" role="radiogroup" aria-label="Console type">
+            {TYPES.map(([value, glyph, label, app]) => (
               <button
                 key={value}
                 type="button"
                 role="radio"
                 aria-checked={type === value}
                 onClick={() => pickType(value)}
-                className={`ps5-focus-item rounded border p-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${type === value ? 'bg-[#0095ff]/10 border-[#0095ff]/50 text-[#0095ff]' : 'bg-white/5 border-white/10 text-zinc-500 hover:bg-white/10'}`}
+                className={`ps5-focus-item rounded border p-3 flex sm:flex-col items-center sm:items-start gap-3 text-left cursor-pointer transition-colors ${type === value ? 'bg-[#0095ff]/10 border-[#0095ff]/50 text-[#0095ff]' : 'bg-white/5 border-white/10 text-zinc-500 hover:bg-white/10'}`}
               >
                 <DotGlyph name={glyph} cell={3.5} glow={type === value} />
                 <span className="min-w-0">
@@ -252,7 +263,7 @@ function ConsoleForm({ initial, onClose }) {
           </div>
         )}
         <Field label="Name" hint="Shown on installs and in the target picker.">
-          <input className={`${inputClass} !font-sans`} value={name} onChange={(event) => setName(event.target.value)} placeholder={handheld ? 'Switch · Living Room' : 'PS5 · Living Room'} maxLength={48} />
+          <input className={`${inputClass} !font-sans`} value={name} onChange={(event) => setName(event.target.value)} placeholder={PLACEHOLDER[type]} maxLength={48} />
         </Field>
         <div className="grid grid-cols-[1fr_5.5rem] gap-3">
           <Field label="IP address">
@@ -262,7 +273,7 @@ function ConsoleForm({ initial, onClose }) {
             <input className={inputClass} value={port} onChange={(event) => { setPort(event.target.value.replace(/\D/g, '').slice(0, 5)); setProbe(null); }} inputMode="numeric" />
           </Field>
         </div>
-        {!handheld && <div className="grid grid-cols-2 gap-3">
+        {ps5 && <div className="grid grid-cols-2 gap-3">
           <Field label="FTP port">
             <input className={inputClass} value={ftpPort} onChange={(event) => setFtpPort(event.target.value.replace(/\D/g, '').slice(0, 5))} inputMode="numeric" aria-label="FTP port" />
           </Field>
@@ -271,7 +282,7 @@ function ConsoleForm({ initial, onClose }) {
           </Field>
         </div>}
         <p className="text-xs text-zinc-500 leading-relaxed">
-          {handheld
+          {ps4 ? <>On the PS4, turn on the FTP server in GoldHEN &gt; Server Settings and leave it on. The port is 2121 unless you use another one. Only a PS4 is accepted here, so it has to answer before you can {editing ? 'save a new address' : 'add it'}.</> : !ps5
             ? 'On the Switch, open DBI and choose “Run FTP server”: it shows the address to enter here. The port is 5000 unless you use another one. If DBI closes the server after installing, open it again for the next games.'
             : <>PKG Manager must be running on the console. Its address is shown in the PS5 network settings; the port is 8844 unless you changed it. Trophies are read through the console's FTP server (ftpsrv, port 2121). Uninstalling sends a small payload to its ELF loader (elfldr, port 9021).</>}
         </p>
@@ -295,7 +306,7 @@ function ConsoleForm({ initial, onClose }) {
           <div className="p-3.5 rounded border border-emerald-500/30 bg-emerald-500/10 flex items-start gap-3 text-sm text-emerald-200">
             <Led tone="online" className="mt-1.5" />
             <div>
-              <div className="font-semibold">{handheld ? 'DBI answered' : `PKG Manager v${probe.version} answered`}</div>
+              <div className="font-semibold">{ps4 ? 'PS4 found' : !ps5 ? 'DBI answered' : `PKG Manager v${probe.version} answered`}</div>
               {probe.storage && <div className="font-mono text-xs text-emerald-200/70 mt-0.5">{formatBytes(probe.storage.internal?.free ?? probe.storage.free)} free of {formatBytes(probe.storage.internal?.total ?? probe.storage.total)} internal</div>}
             </div>
           </div>
@@ -303,8 +314,8 @@ function ConsoleForm({ initial, onClose }) {
           <div className="p-3.5 rounded border border-amber-500/30 bg-amber-500/10 flex items-start gap-3 text-sm text-amber-200">
             <Led tone="busy" className="mt-1.5" />
             <div>
-              <div className="font-semibold">No answer from {probe.host}:{probe.port}</div>
-              <div className="text-xs text-amber-200/70 mt-0.5">{probe.error} You can still save it and retry later.</div>
+              <div className="font-semibold">{probe.wrongConsole ? `${probe.host}:${probe.port} is not a PS4` : `No answer from ${probe.host}:${probe.port}`}</div>
+              <div className="text-xs text-amber-200/70 mt-0.5">{probe.error}{ps4 ? '' : ' You can still save it and retry later.'}</div>
             </div>
           </div>
         ))}
@@ -372,7 +383,7 @@ export default function ConsolesView() {
 
       {ready && consoles.length === 0 ? (
         <EmptyState glyph="consoles" title="No consoles yet" action={<Button tone="primary" icon="plus" onClick={() => setForm({})} className="font-bold">Add console</Button>}>
-          Start <span className="text-zinc-200">PKG Manager</span> on your PS5, or DBI's <span className="text-zinc-200">FTP server</span> on your Nintendo Switch, then register the console by its IP address.
+          Start <span className="text-zinc-200">PKG Manager</span> on your PS5, <span className="text-zinc-200">GoldHEN's FTP server</span> on your PS4, or DBI's <span className="text-zinc-200">FTP server</span> on your Nintendo Switch, then register the console by its IP address.
         </EmptyState>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">

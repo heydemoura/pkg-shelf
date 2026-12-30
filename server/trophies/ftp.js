@@ -1,5 +1,6 @@
 // Minimal FTP client for the servers consoles run: ftpsrv on a PS5 (port 2121,
-// trophies) and DBI on a Switch (port 5000, installs; see switch/dbi.js).
+// trophies), GoldHEN on a PS4 (port 2121, packages; see ps4/goldhen.js) and DBI
+// on a Switch (port 5000, installs; see switch/dbi.js).
 //
 // Only what those need: anonymous login, passive mode, directory listings with
 // MLSD, file reads with RETR, optionally a byte range via REST, and uploads with STOR.
@@ -29,6 +30,7 @@ export class FtpClient {
   #waiting = null;    // resolver for the next line
   #failure = null;
   #hint;
+  greeting = '';
 
   // hint: what to do on the console when nothing answers.
   constructor({ timeout = 15000, hint = 'Load ftpsrv on the console.' } = {}) {
@@ -61,7 +63,7 @@ export class FtpClient {
         resolve();
       });
     });
-    await this.#expect([220]);
+    this.greeting = (await this.#expect([220])).text;
     const user = await this.#command('USER anonymous');
     if (user.code === 331) await this.#command('PASS pkg-shelf@', [230, 202]);
     else if (user.code !== 230) throw new FtpError(`FTP login refused: ${user.text}`, { code: user.code });
@@ -219,6 +221,38 @@ export class FtpClient {
   read(path, { offset = 0, length } = {}) {
     if (length === 0) return Promise.resolve(Buffer.alloc(0));
     return this.#transfer(`RETR ${path}`, { rest: offset, limit: length ?? MAX_READ });
+  }
+
+  // A command that takes no data, for what one server knows and others may not.
+  send(line) {
+    return this.#command(line);
+  }
+
+  async #done(line) {
+    const reply = await this.#command(line);
+    if (reply.code >= 400) throw new FtpError(`FTP: ${reply.text || reply.code}`, { code: reply.code });
+    return reply;
+  }
+
+  // Whether `path` is a directory (it becomes the current one).
+  async enter(path) {
+    return (await this.#command(`CWD ${path}`)).code < 400;
+  }
+
+  // Bytes in a file, or null when it doesn't exist.
+  async size(path) {
+    const reply = await this.#command(`SIZE ${path}`);
+    if (reply.code === 213 && /^\d+/.test(reply.text)) return Number.parseInt(reply.text, 10);
+    if (reply.code === 550) return null;
+    throw new FtpError(`FTP: ${reply.text || reply.code}`, { code: reply.code });
+  }
+
+  makeDirectory(path) { return this.#done(`MKD ${path}`); }
+  remove(path) { return this.#done(`DELE ${path}`); }
+
+  async rename(from, to) {
+    await this.#done(`RNFR ${from}`);
+    await this.#done(`RNTO ${to}`);
   }
 
   // Answers whether the server is still there.

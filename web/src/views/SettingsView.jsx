@@ -607,11 +607,11 @@ export default function SettingsView() {
             <p>
               A library for PS4, PS5 and Nintendo Switch packages. It installs straight to a Switch running{' '}
               <a href="https://github.com/rashevskyv/dbi" target="_blank" rel="noopener noreferrer" className="text-blue-300 hover:text-blue-200 underline underline-offset-2">DBI</a>, and to a PS5 running{' '}
-              <a href={meta.parser.repo} target="_blank" rel="noopener noreferrer" className="text-blue-300 hover:text-blue-200 underline underline-offset-2">PKG Manager</a> by itsPLK.
+              <a href={meta.parser.repo} target="_blank" rel="noopener noreferrer" className="text-blue-300 hover:text-blue-200 underline underline-offset-2">PKG Manager</a> by itsPLK. For a PS4 running GoldHEN it copies packages over FTP, to install on the console.
             </p>
             <ul className="space-y-1.5 text-xs text-zinc-400">
               <li className="flex gap-2"><Led tone="accent" className="mt-1" /><span>PlayStation packages are read with PKG Manager's own parser (<span className="font-mono">pkg_parser.c</span>, v{meta.parser.version} @ <span className="font-mono">{meta.parser.commit.slice(0, 7)}</span>) compiled to WebAssembly.</span></li>
-              <li className="flex gap-2"><Led tone="accent" className="mt-1" /><span>PlayStation installs use PKG Manager's Direct Install, Switch installs DBI's FTP server: packages are streamed to the console over your network, nothing is copied to USB.</span></li>
+              <li className="flex gap-2"><Led tone="accent" className="mt-1" /><span>PS5 installs use PKG Manager's Direct Install, Switch installs DBI's FTP server: packages are streamed to the console over your network, nothing is copied to USB.</span></li>
               <li className="flex gap-2"><Led tone="accent" className="mt-1" /><span>Free software under the GNU GPL v3.</span></li>
             </ul>
           </div>

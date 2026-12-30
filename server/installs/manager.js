@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { JsonStore } from '../store.js';
 import { HttpError } from '../http.js';
-import { fits, isSwitch, MISFIT } from '../consoles/registry.js';
+import { fits, isPs4, isSwitch, MISFIT } from '../consoles/registry.js';
 import { DbiInstall, DbiSessions } from '../switch/dbi.js';
+import { Ps4Copy } from '../ps4/goldhen.js';
 import { DirectInstall } from './transfer.js';
 
 const ACTIVE = new Set(['checking', 'waiting', 'preparing', 'installing', 'canceling']);
@@ -114,9 +115,10 @@ export class InstallManager extends EventEmitter {
     return this.#jobs.filter((job) => job.consoleId === consoleId && PENDING.has(job.state)).length;
   }
 
-  // Whether a Switch is taking files from us right now (see DbiSessions).
+  // Whether a Switch (see DbiSessions) or PS4 is taking files from us right now.
   connected(consoleId) {
-    return this.#dbi.connected(consoleId);
+    const job = this.#running.get(consoleId)?.job;
+    return this.#dbi.connected(consoleId) || Boolean(job?.copy && ACTIVE.has(job.state));
   }
 
   // Structural change (jobs added, removed or moved to another state): persist
@@ -194,6 +196,7 @@ export class InstallManager extends EventEmitter {
         kind: pkg.pkg_type,
         version: pkg.app_version,
         platform: pkg.platform,
+        copy: isPs4(console_), // copied to the console, installed there by hand
         icon: pkg.icon,
         total_bytes: pkg.file_size,
         state: 'queued',
@@ -331,13 +334,16 @@ export class InstallManager extends EventEmitter {
 
   async #execute(entry, pkg) {
     const { job } = entry;
+    // Before anything is awaited: the console may be removed at any moment.
+    const console_ = this.#consoles.get(job.consoleId);
+    const client = this.#consoles.client(job.consoleId);
     const iconFile = pkg.icon ? this.#library.iconFile(pkg.icon) : null;
     const icon = iconFile ? await fs.promises.readFile(iconFile).catch(() => null) : null;
-    const console_ = this.#consoles.get(job.consoleId);
     const onUpdate = (state) => this.#progress(entry, state);
     const install = isSwitch(console_)
       ? new DbiInstall({ sessions: this.#dbi, console_, pkg, onUpdate })
-      : new DirectInstall({ client: this.#consoles.client(job.consoleId), pkg, icon, onUpdate });
+      : isPs4(console_) ? new Ps4Copy({ console_, pkg, onUpdate })
+      : new DirectInstall({ client, pkg, icon, onUpdate });
     entry.install = install;
     job.owner = install.owner;
     if (entry.cancelRequested) install.cancel();
@@ -348,6 +354,7 @@ export class InstallManager extends EventEmitter {
     // ask the console again for this title.
     if (this.#consoles.has(job.consoleId)) {
       if (isSwitch(console_) && result.outcome === 'completed') this.#consoles.markInstalled(job.consoleId, pkg);
+      if (result.file) this.#consoles.markCopied(job.consoleId, pkg, result.file);
       this.#consoles.refreshEligibility(job.consoleId, { titleId: job.title_id });
       void this.#consoles.refresh(job.consoleId);
     }

@@ -7,7 +7,7 @@
 //
 // It writes sparse fixture packages (a "41 GB" game takes a few hundred KiB on
 // disk), starts two mock consoles that behave like PKG Manager and one that
-// behaves like DBI on a Switch, registers an address where nothing answers, and serves the normal web interface.
+// behaves like DBI on a Switch and one like a PS4 with GoldHEN, registers an address where nothing answers, and serves the normal web interface.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ import { PACKAGE, PROJECT_ROOT } from '../server/config.js';
 import { writeSwitchDemo } from './lib/switch-demo.mjs';
 import { startMockConsole } from './mock-console.mjs';
 import { startMockDbi } from './mock-dbi.mjs';
+import { startMockPs4 } from './mock-ps4.mjs';
 import { catalogueSeed, writeDemoLibrary } from './make-fixtures.mjs';
 
 const GiB = 1024 ** 3;
@@ -41,6 +42,7 @@ const PRESETS = {
     installed: [['PPSA10004', 'base'], ['CUSA20002', 'base']],
   },
   switch: { name: 'Switch · Living Room', host: '127.0.0.14' },
+  ps4: { name: 'PS4 Pro · Den', host: '127.0.0.15' },
   // Registered but never started: shows the offline state.
   office: { name: 'PS5 · Office', host: '127.0.0.13' },
 };
@@ -68,6 +70,17 @@ async function startDbi(speed) {
   } catch (error) {
     if (!['EADDRNOTAVAIL', 'EADDRINUSE', 'EACCES'].includes(error.code)) throw error;
     return startMockDbi(options);
+  }
+}
+
+async function startPs4(speed, catalogue) {
+  const game = catalogue.find((entry) => entry.titleId === 'CUSA20002' && entry.kind === 'base');
+  const options = { speed, installed: game ? { [`/user/app/${game.titleId}/app.pkg`]: game.size } : {} };
+  try {
+    return await startMockPs4({ ...options, host: PRESETS.ps4.host, port: 2121 });
+  } catch (error) {
+    if (!['EADDRNOTAVAIL', 'EADDRINUSE', 'EACCES'].includes(error.code)) throw error;
+    return startMockPs4(options);
   }
 }
 
@@ -100,6 +113,7 @@ export async function startDemo({
   const pro = await startConsole(PRESETS.pro, catalogue, { speed, ...mock });
   const slim = await startConsole(PRESETS.slim, catalogue, { speed, ...mock });
   const dbi = withSwitch ? await startDbi(speed) : null;
+  const ps4 = await startPs4(speed, catalogue);
   const app = await createApp({
     host, port, dataDir, webDir: path.join(PROJECT_ROOT, 'web', 'dist'), initialLibraryPaths: configureLibrary ? [libraryDir] : [], version: PACKAGE.version, switchKeys: withSwitch ? switchKeys : '',
   }, { parser });
@@ -110,6 +124,7 @@ export async function startDemo({
     registered.pro = app.consoles.create({ name: PRESETS.pro.name, host: pro.host, port: pro.port, loaderPort: pro.loaderPort });
     registered.slim = app.consoles.create({ name: PRESETS.slim.name, host: slim.host, port: slim.port, loaderPort: slim.loaderPort });
     if (dbi) registered.switch = app.consoles.create({ type: 'switch', name: PRESETS.switch.name, host: dbi.host, port: dbi.port });
+    registered.ps4 = app.consoles.create({ type: 'ps4', name: PRESETS.ps4.name, host: ps4.host, port: ps4.port });
     registered.office = app.consoles.create({ name: PRESETS.office.name, host: PRESETS.office.host, port: 8844 });
   }
 
@@ -118,10 +133,11 @@ export async function startDemo({
     url: `http://${host === '0.0.0.0' ? 'localhost' : host}:${address.port}`,
     mocks: { pro, slim },
     dbi,
+    ps4,
     presets: PRESETS,
     async stop() {
       await app.close();
-      await Promise.all([pro.close(), slim.close(), dbi?.close()]);
+      await Promise.all([pro.close(), slim.close(), dbi?.close(), ps4.close()]);
     },
   };
 }

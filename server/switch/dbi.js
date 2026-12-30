@@ -187,7 +187,8 @@ export class DbiInstall {
   }
 }
 
-async function* chunks(handle, size, stopped) {
+// A file in pieces, until `stopped()`.
+export async function* chunks(handle, size, stopped) {
   for (let offset = 0; offset < size && !stopped();) {
     const { buffer, bytesRead } = await handle.read(Buffer.allocUnsafe(Math.min(CHUNK, size - offset)), 0, Math.min(CHUNK, size - offset), offset);
     if (!bytesRead) throw new Error('The package file got shorter while it was being sent');

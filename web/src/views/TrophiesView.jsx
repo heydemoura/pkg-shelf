@@ -3,7 +3,7 @@ import React, { useMemo } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link, useRouter, titlePath } from '../lib/router.jsx';
 import { iconUrl, trophyIconUrl } from '../lib/api.js';
-import { isSwitch, plural, timeAgo } from '../lib/format.js';
+import { isPs5, plural, timeAgo } from '../lib/format.js';
 import { GRADE_COLOR, autoSyncLabel, summarize, useFreshTrophies, useTrophyView } from '../lib/trophies.js';
 import { DotGlyph, DotLoader, Led } from '../components/dot.jsx';
 import { Banner, Chip, EmptyState, Icon } from '../components/ui.jsx';
@@ -83,7 +83,7 @@ function SetDetail({ setId, view, links }) {
 
 export default function TrophiesView({ setId }) {
   const { ready, consoles: registered, trophies, settings } = useApp();
-  const consoles = registered.filter((entry) => !isSwitch(entry)); // the Switch has no trophies
+  const consoles = registered.filter(isPs5); // a Switch has no trophies and a PS4 keeps them encrypted
   const view = useTrophyView();
   const links = useSetTitles(view.entry);
   const console_ = consoles.find((entry) => entry.id === view.consoleId);

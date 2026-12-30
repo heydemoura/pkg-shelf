@@ -5,7 +5,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link, titlePath } from '../lib/router.jsx';
 import { ACTIVE_STATES, FINISHED_STATES } from '../lib/titles.js';
-import { formatBytes, formatDuration, formatEta, formatSpeed, formatVersion, KIND_LABEL, timeAgo } from '../lib/format.js';
+import { PS4_INSTALL_STEP, formatBytes, formatDuration, formatEta, formatSpeed, formatVersion, KIND_LABEL, timeAgo } from '../lib/format.js';
 import { DotMeter, Led, SectionHeading } from '../components/dot.jsx';
 import { Button, Cover, EmptyState, IconButton, Icon } from '../components/ui.jsx';
 
@@ -16,7 +16,7 @@ const STATE_CHIP = {
   installing: 'Installing',
   canceling: 'Canceling installation',
 };
-const stateText = (job) => (job.state === 'installing' ? `Installing to ${job.platform === 'Switch' ? 'Switch' : 'PS5'}` : STATE_CHIP[job.state] || job.state);
+const stateText = (job) => (job.copy && job.state === 'canceling' ? 'Canceling copy' : job.state === 'installing' && job.copy ? 'Copying to PS4' : job.state === 'installing' ? `Installing to ${job.platform === 'Switch' ? 'Switch' : 'PS5'}` : STATE_CHIP[job.state] || job.state);
 const FINISHED_LABEL = { completed: 'Installed', failed: 'Failed', canceled: 'Canceled' };
 
 const titleOf = (job) => job.title_name || job.filename || 'Package';
@@ -49,7 +49,7 @@ function ActiveInstall({ job, now, solo, queuedBehind, onCancel }) {
   const percent = installing ? Math.max(job.progress || 0, 0) || sentPercent : 0;
   const finishing = installing && (/^Finishing/.test(job.prompt || '') || (job.sent_bytes >= job.total_bytes && percent < 100));
   const waitingText = job.state === 'waiting' && job.queue_ahead > 0 ? `${job.queue_ahead} install${job.queue_ahead === 1 ? '' : 's'} ahead on the console` : '';
-  const detail = job.prompt || (finishing ? 'Finishing installation' : waitingText);
+  const detail = job.prompt || (finishing ? (job.copy ? 'Finishing copy' : 'Finishing installation') : waitingText);
 
   const chip = (
     <div className={`px-3.5 py-1 rounded text-xs uppercase font-bold tracking-wider border flex items-center gap-2 ${job.state === 'canceling' ? 'bg-amber-500/20 text-amber-300 border-amber-500/30' : 'bg-blue-500/20 text-blue-300 border-blue-500/30'}`}>
@@ -92,7 +92,7 @@ function ActiveInstall({ job, now, solo, queuedBehind, onCancel }) {
                 <Stat label="Elapsed" value={formatDuration(job.started_at ? now - job.started_at : 0)} />
               </div>
             </div>
-            <DotMeter value={installing ? percent : null} rows={solo ? 3 : 2} pitch={solo ? 10 : 8} active label={`${titleOf(job)} installation progress`} />
+            <DotMeter value={installing ? percent : null} rows={solo ? 3 : 2} pitch={solo ? 10 : 8} active label={`${titleOf(job)} ${job.copy ? 'copy' : 'installation'} progress`} />
             <div className="flex justify-between items-center text-xs font-mono text-zinc-400 mt-2.5">
               <span>{installing ? `${formatBytes(job.downloaded_bytes || job.sent_bytes)} / ${formatBytes(job.total_bytes)}` : stateText(job)}</span>
               <span>{job.attempt > 1 ? `attempt ${job.attempt}` : ''}</span>
@@ -106,7 +106,7 @@ function ActiveInstall({ job, now, solo, queuedBehind, onCancel }) {
 
           <div className={`flex items-center gap-3 mt-6 ${solo ? 'justify-center' : ''}`}>
             <Button onClick={() => onCancel(job)} disabled={job.state === 'canceling'} className={`px-6 ${job.state === 'canceling' ? '' : 'hover:!bg-rose-600/80 hover:!text-white'}`}>
-              {job.state === 'canceling' ? 'Canceling…' : 'Cancel install'}
+              {job.state === 'canceling' ? 'Canceling…' : job.copy ? 'Cancel copy' : 'Cancel install'}
             </Button>
             {queuedBehind > 0 && <span className="text-xs text-zinc-500 font-mono">+{queuedBehind} queued<span className="hidden sm:inline"> for this console</span></span>}
           </div>
@@ -130,12 +130,13 @@ function JobRow({ job, now, children, tone = 'default' }) {
           <span className="text-[11px] text-zinc-400 shrink-0 uppercase font-mono bg-white/5 px-1.5 py-0.5 rounded border border-white/10">{KIND_LABEL[job.kind] || job.kind}</span>
         </div>
         <p className={`text-xs mt-1 font-medium ${stateColor}`}>
-          {finished ? FINISHED_LABEL[job.state] : `Queued${job.queue_position ? ` · #${job.queue_position}` : ''}`}
+          {finished ? (job.copy && job.state === 'completed' ? 'Copied' : FINISHED_LABEL[job.state]) : `Queued${job.queue_position ? ` · #${job.queue_position}` : ''}`}
           {finished && job.finished_at ? <span className="text-zinc-500 font-normal"> · {timeAgo(job.finished_at, now)}{job.state === 'completed' && job.started_at ? ` · took ${formatDuration(job.finished_at - job.started_at)}` : ''}</span> : null}
         </p>
         <p className="text-xs text-zinc-400 mt-0.5 truncate font-mono">
           {job.title_id ? `${job.title_id} · ` : ''}{formatBytes(job.total_bytes)} · <span className="text-zinc-300">{job.console_name}</span>
         </p>
+        {job.copy && job.state === 'completed' && <p className="text-xs text-zinc-300 mt-1">To install it, {PS4_INSTALL_STEP}.</p>}
         {job.error && job.state !== 'canceled' && <p className="text-xs text-amber-300 mt-1 break-words">{job.error}</p>}
       </div>
       <div className="shrink-0 flex items-center gap-2">{children}</div>
@@ -210,7 +211,7 @@ export default function InstallsView() {
         <section className="space-y-4">
           <SectionHeading count={finished.length} tone="zinc" action={<Button size="sm" onClick={clearInstalls}>Clear finished</Button>}>History</SectionHeading>
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar" role="group" aria-label="Filter history">
-            {[['all', 'All'], ['completed', 'Installed'], ['failed', 'Failed'], ['canceled', 'Canceled']].map(([value, label]) => (
+            {[['all', 'All'], ['completed', finished.some((job) => job.copy) ? 'Done' : 'Installed'], ['failed', 'Failed'], ['canceled', 'Canceled']].map(([value, label]) => (
               <button
                 key={value}
                 type="button"
@@ -227,7 +228,7 @@ export default function InstallsView() {
             {shown.map((job) => (
               <JobRow key={job.id} job={job} now={now}>
                 {job.state === 'completed' ? (
-                  <div title="Installed" className="w-10 h-10 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center">
+                  <div title={job.copy ? 'Copied' : 'Installed'} className="w-10 h-10 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center">
                     <Icon name="check" className="w-5 h-5" strokeWidth={2.5} />
                   </div>
                 ) : (
