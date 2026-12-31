@@ -20,6 +20,14 @@ const ELF = '7f454c46'; // the server decrypts on the way out
 const SYSTEM_LIBRARIES = ['/system/common/lib/libkernel.sprx', '/system/common/lib/libSceLibcInternal.sprx'];
 const VOLUMES = ['', '/mnt/ext0', '/mnt/ext1'];
 
+// Whether a size reported by the console is `size`. GoldHEN's SIZE reply keeps
+// only the low 32 bits, so a whole 85 GB package shows up as 3.7 GB.
+const WRAP = 2 ** 32;
+export function sameSize(reported, size) {
+  if (reported === null || reported === undefined) return false;
+  return reported === size || (size >= 2 ** 31 && reported < WRAP && ((reported % WRAP) + WRAP) % WRAP === size % WRAP);
+}
+
 export class NotPs4Error extends Error {
   notPs4 = true;
 }
@@ -155,7 +163,7 @@ export class Ps4Copy {
     for (let n = 1; n <= 50; n++) {
       const file = `${PACKAGE_DIR}/${stem}${n > 1 ? ` (${n})` : ''}.pkg`;
       const existing = await client.size(file);
-      if (existing === null || existing === size) return { file, present: existing === size };
+      if (existing === null || sameSize(existing, size)) return { file, present: existing !== null };
     }
     throw new Error(`Too many files named ${name} in ${PACKAGE_DIR} on the PS4`);
   }
@@ -194,7 +202,7 @@ export class Ps4Copy {
         if (this.#canceled) throw new Error('canceled');
         // The server confirms uploads even when the drive filled up on the way.
         const saved = await client.size(partial);
-        if (saved !== size) throw new Error(`The PS4 kept only ${saved ?? 0} of ${size} bytes. Its storage is probably full.`);
+        if (!sameSize(saved, size)) throw new Error('The PS4 did not keep the whole package. Its storage is probably full.');
         await client.rename(partial, file);
         partial = '';
       }

@@ -239,10 +239,11 @@ export class FtpClient {
     return (await this.#command(`CWD ${path}`)).code < 400;
   }
 
-  // Bytes in a file, or null when it doesn't exist.
+  // Bytes in a file as the server tells it, or null when it doesn't exist.
+  // GoldHEN's counts in 32 bits: see sameSize() in ps4/goldhen.js.
   async size(path) {
     const reply = await this.#command(`SIZE ${path}`);
-    if (reply.code === 213 && /^\d+/.test(reply.text)) return Number.parseInt(reply.text, 10);
+    if (reply.code === 213 && /^-?\d+/.test(reply.text)) return Number.parseInt(reply.text, 10);
     if (reply.code === 550) return null;
     throw new FtpError(`FTP: ${reply.text || reply.code}`, { code: reply.code });
   }

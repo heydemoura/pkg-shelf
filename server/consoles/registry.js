@@ -12,7 +12,7 @@ import path from 'node:path';
 import { JsonStore } from '../store.js';
 import { HttpError } from '../http.js';
 import { DBI_PORT, probeDbi } from '../switch/dbi.js';
-import { PS4_FTP_PORT, installedPaths, lookUp, probePs4 } from '../ps4/goldhen.js';
+import { PS4_FTP_PORT, installedPaths, lookUp, probePs4, sameSize } from '../ps4/goldhen.js';
 import { ConsoleClient, MIN_PKG_MANAGER, versionAtLeast } from './client.js';
 
 // Consoles are polled often while someone has the interface open and rarely
@@ -349,7 +349,7 @@ export class ConsoleRegistry extends EventEmitter {
       const sizes = paths.filter((file) => sweep.sizes.has(file)).map((file) => sweep.sizes.get(file));
       // The console keeps the package it installed. An update of another size
       // is another version, and which one can't be told.
-      const same = sizes.includes(pkg.file_size);
+      const same = sizes.some((size) => sameSize(size, pkg.file_size));
       items[pkg.id] = {
         can_install: true, install_disabled_reason: '', is_installed: sizes.length > 0, installed_version: same ? pkg.app_version || '' : '',
         is_current: same || (sizes.length > 0 && pkg.pkg_type !== 'update'), copied_at: entry.copied?.[checkKey(pkg)]?.at || 0,
