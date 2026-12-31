@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { createApp } from '../server/app.js';
-import { Ps4Copy, installedPaths, probePs4 } from '../server/ps4/goldhen.js';
+import { Ps4Copy, installedPaths, probePs4, sameSize } from '../server/ps4/goldhen.js';
 import { buildPkg } from '../tools/make-fixtures.mjs';
 import { startMockPs4 } from '../tools/mock-ps4.mjs';
 
@@ -172,7 +172,7 @@ test('failures say why and leave nothing on the console', async () => {
     assert.deepEqual([(await send(mock)).error, mock.state.files.size], ['FTP: Read-only file system', 0]);
     mock.state.capacity = MiB;
     const full = await send(mock);
-    assert.match(full.error, /kept only 1048576 of 4194305 bytes.*full/);
+    assert.match(full.error, /did not keep the whole package.*full/);
     assert.equal(mock.state.files.size, 0);
     mock.state.capacity = Infinity;
     mock.state.breakAfter = MiB;
@@ -195,6 +195,26 @@ test('failures say why and leave nothing on the console', async () => {
   } finally {
     await mock.close();
   }
+});
+
+test('packages over 4 GB: the console reports only the low 32 bits of a size', async () => {
+  // As seen on a real PS4 with GoldHEN.
+  assert.ok(sameSize(3686924288, 85291302912));
+  assert.ok(sameSize(382009344, 26151813120));
+  assert.ok(sameSize(3686924288 - 2 ** 32, 85291302912), 'or as a signed number');
+  assert.ok(sameSize(85291302912, 85291302912));
+  assert.ok(!sameSize(3686924287, 85291302912));
+  assert.ok(!sameSize(null, 2 ** 32));
+  assert.ok(!sameSize(5, 6));
+
+  const big = { path: path.join(dir, 'big.pkg'), filename: 'big.pkg', file_size: 5 * 2 ** 30 + 7 };
+  fs.closeSync(fs.openSync(big.path, 'w'));
+  fs.truncateSync(big.path, big.file_size); // sparse
+  const mock = await startMockPs4({ installed: { '/data/pkg/big.pkg': big.file_size }, directories: ['/data/pkg'] });
+  const result = await new Ps4Copy({ console_: { host: mock.host, port: mock.port }, pkg: big }).run();
+  assert.deepEqual([result.outcome, result.file], ['completed', '/data/pkg/big.pkg']);
+  assert.ok(!mock.state.commands.some((line) => line.startsWith('STOR')), 'recognised as already copied');
+  await mock.close();
 });
 
 test('installed paths come from well-formed IDs only', () => {

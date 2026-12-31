@@ -14,6 +14,7 @@ export async function startMockPs4({ host = '127.0.0.1', port = 0, model = 'ps4'
     model, speed, commands: [], sessions: 0, open: 0,
     decrypt: false, // GoldHEN's switch, for every connection
     selfCommand: false, selfOn: true, // ftpsrv's own, which starts enabled
+    size32: true, // SIZE keeps the low 32 bits, like GoldHEN
     capacity: Infinity, // bytes an upload can write before the drive is full
     breakAfter: 0, // drops the next upload after so many bytes
     reject: '', // answers the next STOR with this 5xx text
@@ -102,7 +103,7 @@ export async function startMockPs4({ host = '127.0.0.1', port = 0, model = 'ps4'
           return say('226 Directory created.');
         case 'SIZE': {
           const entry = state.files.get(argument);
-          return say(entry ? `213 ${entry.size}` : '550 The file doesn\'t exist.');
+          return say(entry ? `213 ${state.size32 ? entry.size % 2 ** 32 : entry.size}` : '550 The file doesn\'t exist.');
         }
         case 'DELE': return say(state.files.delete(argument) ? '226 File deleted.' : '550 Could not delete the file.');
         case 'RNFR':
