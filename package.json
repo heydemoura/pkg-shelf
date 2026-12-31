@@ -1,6 +1,6 @@
 {
   "name": "pkg-shelf",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Self-hosted library for PS4, PS5 and Nintendo Switch games with installs to consoles running PKG Manager, GoldHEN or DBI",
   "license": "GPL-3.0-or-later",
   "private": true,
